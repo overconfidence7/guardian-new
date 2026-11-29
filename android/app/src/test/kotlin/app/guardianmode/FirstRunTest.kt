@@ -291,7 +291,7 @@ class FirstRunTest {
         val callPhone = android.Manifest.permission.CALL_PHONE
 
         // Activity.requestPermissions starts Android's permission screen for a result, and
-        // Robolectric records it like any other activity. Each "no" is that screen's answer,
+        // Robolectric records it like any other activity (in both its started lists). Each "no" is that screen's answer,
         // delivered the way Android delivers it, so the activity knows the ask is over.
         fun deny(n: Int) {
             val ask = shadow.lastRequestedPermission
@@ -299,6 +299,10 @@ class FirstRunTest {
             assertThat(ask.requestedPermissions.toList()).containsExactly(callPhone)
             val opened = generateSequence { shadow.nextStartedActivityForResult }.map { it.intent }.toList()
             assertWithMessage("what Guardian opened for request ${n + 1}").that(opened.map { it.action })
+                .containsExactly(REQUEST_PERMISSIONS)
+            // Robolectric lists a start for result among the plain starts too.
+            assertWithMessage("what Guardian started for request ${n + 1}")
+                .that(generateSequence { shadow.nextStartedActivity }.map { it.action }.toList())
                 .containsExactly(REQUEST_PERMISSIONS)
             val answer = Intent()
                 .putExtra(REQUEST_PERMISSIONS_NAMES, ask.requestedPermissions)
