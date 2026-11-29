@@ -290,16 +290,24 @@ class FirstRunTest {
         val shadow = shadowOf(rule.activity)
         val callPhone = android.Manifest.permission.CALL_PHONE
 
+        // Activity.requestPermissions starts Android's permission screen for a result, and
+        // Robolectric records it like any other activity. Each "no" is that screen's answer,
+        // delivered the way Android delivers it, so the activity knows the ask is over.
         fun deny(n: Int) {
             val ask = shadow.lastRequestedPermission
             assertWithMessage("Android asked for the call permission (request ${n + 1})").that(ask).isNotNull()
             assertThat(ask.requestedPermissions.toList()).containsExactly(callPhone)
-            rule.runOnUiThread {
-                rule.activity.onRequestPermissionsResult(ask.requestCode, ask.requestedPermissions, intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED))
-            }
+            val opened = generateSequence { shadow.nextStartedActivityForResult }.map { it.intent }.toList()
+            assertWithMessage("what Guardian opened for request ${n + 1}").that(opened.map { it.action })
+                .containsExactly(REQUEST_PERMISSIONS)
+            val answer = Intent()
+                .putExtra(REQUEST_PERMISSIONS_NAMES, ask.requestedPermissions)
+                .putExtra(REQUEST_PERMISSIONS_RESULTS, intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED))
+            rule.runOnUiThread { shadow.receiveResult(opened.single(), android.app.Activity.RESULT_OK, answer) }
             rule.waitForIdle()
             assertWithMessage("after no ${n + 1}, Guardian doesn't ask again by itself").that(shadow.lastRequestedPermission).isSameInstanceAs(ask)
-            assertWithMessage("after no ${n + 1}, no Settings screen opens by itself").that(shadow.peekNextStartedActivityForResult()).isNull()
+            assertWithMessage("after no ${n + 1}, nothing else opens by itself").that(shadow.peekNextStartedActivityForResult()).isNull()
+            assertWithMessage("after no ${n + 1}, nothing else opens by itself").that(shadow.peekNextStartedActivity()).isNull()
             shown(ConsentPages.all[0].title)
             shown("Can call family with one tap")
             rule.onAllNodesWithContentDescription("Not yet").assertCountEquals(1)
@@ -318,11 +326,14 @@ class FirstRunTest {
         val before = shadow.lastRequestedPermission
         tap("Continue")
         val asked = shadow.lastRequestedPermission
-        val opened = shadow.peekNextStartedActivityForResult()?.intent ?: shadow.peekNextStartedActivity()
-        assertWithMessage("Continue after two no's asks again or opens App info").that(
-            asked !== before || opened?.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        ).isTrue()
-        if (asked !== before) deny(2) else shadow.nextStartedActivityForResult
+        if (asked !== before) {
+            deny(2)
+        } else {
+            val opened = (generateSequence { shadow.nextStartedActivityForResult }.map { it.intent } +
+                generateSequence { shadow.nextStartedActivity }).map { it.action }.toList()
+            assertWithMessage("Continue after two no's asks again or opens App info").that(opened)
+                .contains(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        }
 
         // The parent can still finish.
         tap("Skip for now")
@@ -549,3 +560,8 @@ class FirstRunTest {
         shown("Pick a lock code")
     }
 }
+
+// PackageManager's permission-screen action and extras (system API, so not in the SDK jar).
+private const val REQUEST_PERMISSIONS = "android.content.pm.action.REQUEST_PERMISSIONS"
+private const val REQUEST_PERMISSIONS_NAMES = "android.content.pm.extra.REQUEST_PERMISSIONS_NAMES"
+private const val REQUEST_PERMISSIONS_RESULTS = "android.content.pm.extra.REQUEST_PERMISSIONS_RESULTS"
