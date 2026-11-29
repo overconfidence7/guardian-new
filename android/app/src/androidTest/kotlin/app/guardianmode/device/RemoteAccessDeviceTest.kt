@@ -26,6 +26,7 @@ class RemoteAccessDeviceTest {
     @get:Rule val rule = DeviceRule()
 
     private val anyDeskWarning = By.text("AnyDesk can let someone control your phone.")
+    private val rustDeskWarning = By.text("RustDesk can let someone control your phone.")
 
     /** Installs [app] and returns ms from `pm install` returning until [warning] shows, or null. */
     private fun installAndTime(app: StubApp, warning: androidx.test.uiautomator.BySelector, timeoutMs: Long = 15_000): Long? {
@@ -63,6 +64,31 @@ class RemoteAccessDeviceTest {
         assertThat(rule.waitFor(rule.pauseCard)).isTrue()
         assertThat(rule.seen(By.textContains("It's OK to hang up."))).isTrue()
         rule.hangUp(UNKNOWN)
+    }
+
+    /**
+     * GM-RACC-003: RustDesk installed with the screen off, 30 s later the screen on and the
+     * lock screen gone. The warning is there on unlock at the latest; the log line says when
+     * Guardian noticed the install (its event's time) and when the warning could be read.
+     */
+    @Test fun gm_racc_003_installWithTheScreenOffWarnsByUnlock() {
+        rule.sleepScreen()
+        assertWithMessage("the screen went off").that(rule.waitUntil(10_000) { !rule.isScreenOn() }).isTrue()
+        val out = rule.installStub(StubApp.RUSTDESK)
+        assertWithMessage("pm install rustdesk").that(out).contains("Success")
+        val installedAt = System.currentTimeMillis()
+        Thread.sleep(30_000)
+        assertWithMessage("the screen stayed off for the 30 s").that(rule.isScreenOn()).isFalse()
+        rule.wake()
+        val unlockedAt = System.currentTimeMillis()
+        val shown = rule.timeUntil(rustDeskWarning, 10_000, unlockedAt)
+        val event = rule.waitForEvent(EventType.REMOTE_ACCESS_INSTALLED)
+        Log.i(TAG, "GM-RACC-003 RustDesk installed screen off: event ${event?.let { it.at - installedAt } ?: "never"} ms after install; " +
+            "warning readable ${shown ?: "never"} ms after unlock (${unlockedAt - installedAt} ms after install)")
+        assertWithMessage("the RustDesk warning within 10 s of unlocking").that(shown).isNotNull()
+        assertThat(event).isNotNull()
+        assertThat(event!!.severity).isEqualTo(Severity.URGENT)
+        assertThat(event.data).containsAtLeast("app", "RustDesk", "afterUnknownCall", "false")
     }
 
     @Test fun gm_racc_005_openingAnyDeskWarnsOnceInTenMinutes() {

@@ -276,6 +276,63 @@ class FirstRunTest {
         }
     }
 
+    /**
+     * GM-CONS-013: page 1, "Turn on", and the parent says no to "make and manage phone calls"
+     * twice (after the second no Android stops asking). Setup doesn't loop: Guardian asks again
+     * only when the parent presses Continue, never by itself after a no; the checklist keeps
+     * saying "Not yet"; and the parent can still finish setup. Guardian already holds the home
+     * role here, so the call permission is the page's only missing item.
+     */
+    @Test fun gm_cons_013_denyingAPermissionTwiceDoesntTrapSetup() {
+        val roles = rule.activity.getSystemService(android.app.role.RoleManager::class.java)
+        shadowOf(roles).addAvailableRole(android.app.role.RoleManager.ROLE_HOME)
+        shadowOf(roles).addHeldRole(android.app.role.RoleManager.ROLE_HOME)
+        val shadow = shadowOf(rule.activity)
+        val callPhone = android.Manifest.permission.CALL_PHONE
+
+        fun deny(n: Int) {
+            val ask = shadow.lastRequestedPermission
+            assertWithMessage("Android asked for the call permission (request ${n + 1})").that(ask).isNotNull()
+            assertThat(ask.requestedPermissions.toList()).containsExactly(callPhone)
+            rule.runOnUiThread {
+                rule.activity.onRequestPermissionsResult(ask.requestCode, ask.requestedPermissions, intArrayOf(android.content.pm.PackageManager.PERMISSION_DENIED))
+            }
+            rule.waitForIdle()
+            assertWithMessage("after no ${n + 1}, Guardian doesn't ask again by itself").that(shadow.lastRequestedPermission).isSameInstanceAs(ask)
+            assertWithMessage("after no ${n + 1}, no Settings screen opens by itself").that(shadow.peekNextStartedActivityForResult()).isNull()
+            shown(ConsentPages.all[0].title)
+            shown("Can call family with one tap")
+            rule.onAllNodesWithContentDescription("Not yet").assertCountEquals(1)
+            shown("Continue")
+            shown("Skip for now")
+        }
+
+        toConsent()
+        tap("Turn on")
+        deny(0)
+        tap("Continue")
+        deny(1)
+
+        // Android now answers "no" without showing anything. Continue still does something
+        // sensible: it asks (and gets that silent no), or opens Guardian's App info page.
+        val before = shadow.lastRequestedPermission
+        tap("Continue")
+        val asked = shadow.lastRequestedPermission
+        val opened = shadow.peekNextStartedActivityForResult()?.intent ?: shadow.peekNextStartedActivity()
+        assertWithMessage("Continue after two no's asks again or opens App info").that(
+            asked !== before || opened?.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        ).isTrue()
+        if (asked !== before) deny(2) else shadow.nextStartedActivityForResult
+
+        // The parent can still finish.
+        tap("Skip for now")
+        repeat(ConsentPages.all.size - 1) { tap("Not now") }
+        shown("How locked down should this phone be?")
+        awaitConsent(Features.HOME, true)
+        assertThat(androidx.core.content.ContextCompat.checkSelfPermission(rule.activity, callPhone))
+            .isEqualTo(android.content.pm.PackageManager.PERMISSION_DENIED)
+    }
+
     @Test fun gm_cons_014_backInsideConsentPagesKeepsEachAnswer() {
         toConsent()
         tap("Turn on"); tap("Skip for now") // page 1: yes

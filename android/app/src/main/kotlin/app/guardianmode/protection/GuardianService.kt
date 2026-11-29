@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import app.guardianmode.GuardianApp
+import app.guardianmode.core.WatchCadence
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -117,11 +118,7 @@ class GuardianService : LifecycleService() {
                 }
             }
             if (brain.callActive) brain.onTick()
-            val pause = when {
-                !screenOn -> if (brain.callActive) 5_000L else 30_000L
-                brain.callActive || brain.isArmed() || brain.lockedLevel -> 1_000L
-                else -> 3_000L
-            }
+            val pause = WatchCadence.pauseMillis(screenOn, brain.callActive, brain.isArmed(), brain.lockedLevel)
             withTimeoutOrNull(pause) { wake.receive() }
         }
     }

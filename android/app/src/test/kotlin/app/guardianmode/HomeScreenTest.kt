@@ -19,6 +19,7 @@ import app.guardianmode.core.DisplaySettings
 import app.guardianmode.core.HomeTile
 import app.guardianmode.core.Reminder
 import app.guardianmode.core.TileKind
+import app.guardianmode.data.HelperInfo
 import app.guardianmode.data.LocalState
 import app.guardianmode.protection.Features
 import app.guardianmode.ui.home.AllAppsScreen
@@ -238,5 +239,37 @@ class HomeScreenTest {
         val width = rule.onRoot().fetchSemanticsNode().boundsInRoot.width
         assertThat(rule.offScreenSideways(width)).isEmpty()
         rule.onNodeWithText("Good morning, $name").assertExists()
+    }
+
+    /**
+     * GM-HOME-013 (the phone's half of GM-FAM-020): a helper who accepted an invite waits for
+     * the parent's yes on the home screen (Rick here; Sarah and David are already helpers). The
+     * card names them, says to say yes only to someone they know, and each answer goes back for
+     * that helper. Active helpers never get a card.
+     */
+    @Test fun gm_home_013_pendingHelperCardAsksTheParent() {
+        val state = Fixtures.state.copy(
+            helpers = Fixtures.state.helpers + HelperInfo("u3", "Rick", status = "pending") + HelperInfo("u4", "Emma", status = "pending"),
+        )
+        val ui = HomeModel.build(state, now)
+        assertThat(ui.pendingHelper?.uid).isEqualTo("u3")
+        show(ui)
+        rule.onNodeWithText("Rick would like to be one of your helpers.").assertExists()
+        rule.onNodeWithText("Only say yes if you know Rick and asked them to help.").assertExists()
+        // One request at a time: Emma's card comes after Rick's is answered.
+        rule.onNodeWithText("Emma would like to be one of your helpers.").assertDoesNotExist()
+        Fixtures.state.helpers.forEach { rule.onNodeWithText("${it.name} would like to be one of your helpers.").assertDoesNotExist() }
+
+        rule.onNode(hasText("Yes, Rick can help") and hasClickAction()).performClick()
+        rule.onNode(hasText("No") and hasClickAction()).performClick()
+        assertThat(taps).containsExactly("helper:u3:true", "helper:u3:false").inOrder()
+    }
+
+    @Test fun gm_home_013_noCardWithoutAPendingHelper() {
+        val ui = HomeModel.build(Fixtures.state, now)
+        assertThat(ui.pendingHelper).isNull()
+        show(ui)
+        rule.onNode(hasText("would like to be one of your helpers", substring = true)).assertDoesNotExist()
+        rule.onNode(hasText("can help", substring = true) and hasClickAction()).assertDoesNotExist()
     }
 }
