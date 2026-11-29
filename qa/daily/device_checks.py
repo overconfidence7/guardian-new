@@ -1639,6 +1639,91 @@ def force_stop_then_home(apk: str, **_) -> None:
     check(took is not None, "pressing Home didn't bring the service back")
 
 
+def install_while_stopped(apk: str, **_) -> None:
+    """GM-RACC-004: AnyDesk installed while Guardian is force-stopped (so it hears no
+    package-added broadcast), then Home starts Guardian again. The warning comes once Guardian
+    runs: the service's start-up install check finds what was installed while it was away.
+    Measured from the Home press."""
+    stub = "/data/local/tmp/stubs/anydesk.apk"
+    anydesk = "com.anydesk.anydeskandroid"
+    check(sh(f"ls {stub}").strip() == stub, f"the AnyDesk stand-in isn't on the phone at {stub} (run-device-suite.sh pushes it)")
+    sh(f"pm uninstall {anydesk}")
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    # The first install check only remembers what's there (apps from before setup never warn),
+    # so wait for it before stopping Guardian, or AnyDesk would count as one of those.
+    check(wait_for(lambda: read_state().get("packageSequence", 0) > 0, 30) is not None,
+          f"Guardian never recorded its first install check ({diagnosis()})")
+    try:
+        # Notes in front, so Android has no home screen to bring back when Guardian is stopped.
+        open_app(NOTES)
+        time.sleep(2)
+        sh(f"am force-stop {PKG}")
+        time.sleep(2)
+        check(not service_running(), f"force-stop didn't stop the service ({diagnosis()})")
+        out = sh(f"pm install -r {stub}", timeout=120)
+        check("Success" in out, f"pm install AnyDesk: {out.strip()[:200]}")
+        check(not service_running(), f"Guardian's service came back on its own during the install, so nothing here tests a stopped Guardian ({diagnosis()})")
+        pressed = time.time()
+        sh("input keyevent KEYCODE_HOME")
+        back = wait_for(service_running, 60)
+        warned = wait_for(card_activity_up, 30)
+        measurements["Install while stopped: Home to warning"] = f"{time.time() - pressed:.0f} s" if warned is not None else "never"
+        check(back is not None, f"pressing Home didn't bring the service back ({diagnosis()})")
+        check(warned is not None, f"no warning within 30 s of Guardian running again after AnyDesk was installed while it was stopped "
+                                  f"(service back {back:.0f} s after Home; {diagnosis()}; Guardian's log: {guardian_log()})")
+        events = [e for e in read_state().get("sharedEvents", []) if e.get("type") == "REMOTE_ACCESS_INSTALLED"]
+        check(any((e.get("data") or {}).get("app") == "AnyDesk" for e in events),
+              f"the warning showed but no REMOTE_ACCESS_INSTALLED event for AnyDesk was saved ({[e.get('data') for e in events]})")
+    finally:
+        sh(f"pm uninstall {anydesk}")
+
+
+def cpu_ticks(pid: str) -> int | None:
+    """User plus system CPU time of [pid] in clock ticks, from /proc/<pid>/stat (fields 14
+    and 15), read as the app itself when the shell can't see other processes."""
+    out = sh(f"cat /proc/{pid}/stat").strip()
+    if ")" not in out:
+        out = sh(f"run-as {PKG} cat /proc/{pid}/stat").strip()
+    if ")" not in out:
+        return None
+    fields = out.rsplit(")", 1)[1].split()
+    try:
+        return int(fields[11]) + int(fields[12])
+    except (IndexError, ValueError):
+        return None
+
+
+def screen_off_idle(apk: str, **_) -> None:
+    """GM-PERF-011 (host side): with the screen off and no call, the service waits 30 s between
+    checks (core WatchCadenceTest), so Guardian's process should be idle nearly all the time.
+    Samples its CPU time over 60 s with the screen off; the bar is 2% of one core, which on
+    a phone is far less than the under-2%-a-day battery goal (docs/SPEC.md §2)."""
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    broadcasts_idle()
+    hz_out = sh("getconf CLK_TCK").strip()
+    hz = int(hz_out) if hz_out.isdigit() else 100
+    sh("input keyevent KEYCODE_SLEEP")
+    try:
+        check(wait_for(lambda: "mWakefulness=Awake" not in sh("dumpsys power"), 10) is not None, "the screen didn't go off")
+        time.sleep(10)  # let the screen-off broadcast and the loop's last fast check pass
+        pid = guardian_pid()
+        check(pid != "", "Guardian's process isn't running")
+        before = cpu_ticks(pid)
+        check(before is not None, f"couldn't read /proc/{pid}/stat")
+        window = 60
+        time.sleep(window)
+        check(guardian_pid() == pid, f"Guardian's process changed during the sample ({pid} -> {guardian_pid() or 'none'})")
+        after = cpu_ticks(pid)
+        check(after is not None, f"couldn't read /proc/{pid}/stat after the sample")
+        percent = (after - before) / hz / window * 100
+        measurements["Screen off: Guardian CPU"] = f"{percent:.2f}% of one core over {window} s ({after - before} ticks at {hz} Hz)"
+        check(percent < 2.0, f"Guardian used {percent:.2f}% of one core with the screen off and no call (bar: 2%; {after - before} ticks in {window} s)")
+    finally:
+        wake()
+
+
 def killed_after_call(apk: str, **_) -> None:
     """GM-PAUSE-042: Android kills Guardian in the background after the call.
 
@@ -1763,6 +1848,8 @@ CHECKS = [
     ("gm_svc_007_survivesUpdate", survives_update, True),
     ("gm_rob_012_upgradeFromTheTestingBuild", upgrade_from_testing_build, True),
     ("gm_svc_008_forceStopThenHome", force_stop_then_home, True),
+    ("gm_racc_004_installWhileStoppedWarnsOnceGuardianRunsAgain", install_while_stopped, True),
+    ("gm_perf_011_screenOffServiceIsIdle", screen_off_idle, True),
     ("gm_svc_003_stoppedFromActiveAppsComesBackOnHome", stopped_from_active_apps, True),
     ("gm_svc_009_unknownCallDuringDoze", doze_call, True),
     ("gm_pause_042_processKilledAfterCall", killed_after_call, True),

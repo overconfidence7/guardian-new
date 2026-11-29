@@ -26,6 +26,7 @@ class RemoteAccessDeviceTest {
     @get:Rule val rule = DeviceRule()
 
     private val anyDeskWarning = By.text("AnyDesk can let someone control your phone.")
+    private val rustDeskWarning = By.text("RustDesk can let someone control your phone.")
 
     /** Installs [app] and returns ms from `pm install` returning until [warning] shows, or null. */
     private fun installAndTime(app: StubApp, warning: androidx.test.uiautomator.BySelector, timeoutMs: Long = 15_000): Long? {
@@ -63,6 +64,38 @@ class RemoteAccessDeviceTest {
         assertThat(rule.waitFor(rule.pauseCard)).isTrue()
         assertThat(rule.seen(By.textContains("It's OK to hang up."))).isTrue()
         rule.hangUp(UNKNOWN)
+    }
+
+    /**
+     * GM-RACC-003: RustDesk installed with the screen off, 30 s later the screen on and the
+     * lock screen gone. The warning is there on unlock at the latest; the log line says when
+     * Guardian noticed the install (its event's time), whether the warning turned the screen
+     * on itself, and when the warning could be read.
+     */
+    @Test fun gm_racc_003_installWithTheScreenOffWarnsByUnlock() {
+        rule.sleepScreen()
+        assertWithMessage("the screen went off").that(rule.waitUntil(10_000) { !rule.isScreenOn() }).isTrue()
+        val out = rule.installStub(StubApp.RUSTDESK)
+        assertWithMessage("pm install rustdesk").that(out).contains("Success")
+        val installedAt = System.currentTimeMillis()
+        // The warning may turn the screen on by itself (it did on API 33 and 36), which is
+        // sooner than "on unlock at the latest"; the log line says when.
+        var screenOnAfter: Long? = null
+        while (System.currentTimeMillis() - installedAt < 30_000) {
+            if (screenOnAfter == null && rule.isScreenOn()) screenOnAfter = System.currentTimeMillis() - installedAt
+            Thread.sleep(250)
+        }
+        rule.wake()
+        val unlockedAt = System.currentTimeMillis()
+        val shown = rule.timeUntil(rustDeskWarning, 10_000, unlockedAt)
+        val event = rule.waitForEvent(EventType.REMOTE_ACCESS_INSTALLED)
+        Log.i(TAG, "GM-RACC-003 RustDesk installed screen off: event ${event?.let { it.at - installedAt } ?: "never"} ms after install; " +
+            "screen turned on by itself ${screenOnAfter ?: "never"} ms after install; " +
+            "warning readable ${shown ?: "never"} ms after unlock (${unlockedAt - installedAt} ms after install)")
+        assertWithMessage("the RustDesk warning within 10 s of unlocking").that(shown).isNotNull()
+        assertThat(event).isNotNull()
+        assertThat(event!!.severity).isEqualTo(Severity.URGENT)
+        assertThat(event.data).containsAtLeast("app", "RustDesk", "afterUnknownCall", "false")
     }
 
     @Test fun gm_racc_005_openingAnyDeskWarnsOnceInTenMinutes() {
