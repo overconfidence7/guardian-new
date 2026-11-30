@@ -385,7 +385,19 @@ def read_state() -> dict:
 def fresh_app(apk: str) -> None:
     """Clean install, every permission, setup finished, Guardian on the home screen."""
     sh(f"pm uninstall {PKG}")
-    adb("install", "-r", "-g", apk, timeout=300)
+    try:
+        adb("install", "-r", "-g", apk, timeout=300)
+    except RuntimeError as e:
+        # The API 29 emulator's package service sometimes dies mid-install ("Failure calling
+        # service package: Broken pipe", gm_svc_006 on the 11-29 daily run). That is the
+        # emulator, not Guardian: restart Android once, say so, and install again.
+        if not re.search(r"Failure calling service package|Can't find service: package|Broken pipe", str(e)):
+            raise
+        print(f"::warning title=device-host emulator::Android's package service died while installing Guardian; restarting Android and installing again ({str(e)[:300]})")
+        measurements["Package service died during an install, Android restarted"] = str(e)[:300]
+        reboot()
+        sh(f"pm uninstall {PKG}")
+        adb("install", "-r", "-g", apk, timeout=300)
     grant_everything()
     write_state({"onboardingDone": True})
     wake()
