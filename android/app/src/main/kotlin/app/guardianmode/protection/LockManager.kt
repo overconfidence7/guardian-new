@@ -51,7 +51,8 @@ class LockManager(
     fun blocks(packageName: String, className: String = ""): Boolean {
         val s = store.current
         if (!hasCode || !s.onboardingDone || s.config.lock.level != LockLevel.LOCKED) return false
-        return LockPolicy.blocks(packageName, s.config.lock, allowedPackages(), isUnlocked(), className, uninstallPass = clock() < uninstallPassUntil)
+        return LockPolicy.blocks(packageName, s.config.lock, allowedPackages(), isUnlocked(), className,
+            uninstallPass = clock() < uninstallPassUntil, homeApps = otherHomeApps())
     }
 
     suspend fun setCode(code: String) {
@@ -107,8 +108,6 @@ class LockManager(
             Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
             Intent(Intent.ACTION_DIAL),
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),
-            // Recents and the old home screen belong to the phone's own launcher.
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
         ).forEach { intent ->
             runCatching { pm.queryIntentActivities(intent, 0) }.getOrNull()
                 ?.map { it.activityInfo.packageName }
@@ -117,6 +116,18 @@ class LockManager(
         }
         return out
     }
+
+    /**
+     * The phone's other home screens (its old launcher). Not allowed as a whole: that would
+     * hand over every app on the phone without the code (S-09). Only their Recents screen
+     * gets through (LockPolicy.blocks).
+     */
+    fun otherHomeApps(): Set<String> =
+        runCatching { context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0) }
+            .getOrNull().orEmpty()
+            .map { it.activityInfo.packageName }
+            .filterNot { it == context.packageName || it in NEVER_BY_INTENT }
+            .toSet()
 
     private companion object {
         /** Settings registers a fallback home screen; that must not open Settings to everyone. */

@@ -47,6 +47,14 @@ object LockPolicy {
     private val PERMISSION_CONTROLLERS = setOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")
     private val PERMISSION_PROMPTS = listOf("GrantPermissionsActivity", "RequestRoleActivity")
 
+    /**
+     * Recents. While Guardian is the home app, the phone's old launcher still hosts the
+     * Recents screen (Quickstep's RecentsActivity), so switching apps keeps working at Locked.
+     * The rest of the old launcher is covered like any other app: it is a whole second home
+     * screen with every app on the phone (suspect S-09, GM-LOCK-040).
+     */
+    private const val RECENTS = "RecentsActivity"
+
     fun needsCode(action: LockedAction, level: LockLevel): Boolean = when (level) {
         LockLevel.SIMPLE -> action == LockedAction.STOP_USING || action == LockedAction.LOCK_SETTINGS
         LockLevel.GUIDED, LockLevel.LOCKED -> true
@@ -58,7 +66,8 @@ object LockPolicy {
     /**
      * Whether a code screen should cover [packageName] now that it is in front.
      * [allowed] is every package the family put on the phone (tiles, allowed apps,
-     * the phone's own dialer, messages and camera) plus Guardian itself.
+     * the phone's own dialer, messages and camera) plus Guardian itself. [homeApps] are the
+     * phone's other home screens (its old launcher), whose Recents screen stays open.
      */
     fun blocks(
         packageName: String,
@@ -67,10 +76,12 @@ object LockPolicy {
         unlocked: Boolean,
         className: String = "",
         uninstallPass: Boolean = false,
+        homeApps: Set<String> = emptySet(),
     ): Boolean =
         settings.level == LockLevel.LOCKED && !unlocked &&
             packageName !in allowed && packageName !in ALWAYS_ALLOWED && !isPermissionPrompt(packageName, className) &&
-            !(uninstallPass && packageName in PACKAGE_INSTALLERS)
+            !(uninstallPass && packageName in PACKAGE_INSTALLERS) &&
+            !(packageName in homeApps && className.endsWith(".$RECENTS"))
 
     private fun isPermissionPrompt(packageName: String, className: String): Boolean =
         // A screen we can't name is let through rather than risk covering a prompt the parent needs.

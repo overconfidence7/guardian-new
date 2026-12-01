@@ -1844,6 +1844,110 @@ def memory(apk: str, shrunk_apk: str | None = None, **_) -> None:
     check(mb < 150, f"home screen PSS is {mb:.0f} MB on the {build} (bar: 150 MB)")
 
 
+def in_safe_mode() -> bool:
+    """Android sets ro.sys.safemode when it booted in safe mode."""
+    return sh("getprop ro.sys.safemode").strip() == "1"
+
+
+def reboot_into_safe_mode() -> None:
+    """What "Restart in safe mode" (hold Power off) does: set persist.sys.safemode, then
+    reboot. Android clears the property as it boots, so the next reboot is a normal one.
+    The shell may set it on user builds; the CI emulators are userdebug, so adb root is the
+    fallback."""
+    sh("setprop persist.sys.safemode 1")
+    if sh("getprop persist.sys.safemode").strip() != "1":
+        adb("root", ok=False)
+        adb("wait-for-device", timeout=60)
+        sh("setprop persist.sys.safemode 1")
+        said = sh("getprop persist.sys.safemode").strip()
+        adb("unroot", ok=False)
+        adb("wait-for-device", timeout=60)
+        check(said == "1", f"couldn't ask for safe mode (persist.sys.safemode reads {said!r} even as root)")
+    reboot()
+
+
+def nodes_matching(pattern: str) -> list[dict[str, str]]:
+    """Nodes on screen whose text or description matches [pattern], ignoring case (Android 10's
+    Settings shows buttons in capitals)."""
+    rx = re.compile(pattern, re.I)
+    return [n for n in dump_nodes(ui_dump()) if rx.fullmatch(n.get("text", "").strip()) or rx.fullmatch(n.get("content-desc", "").strip())]
+
+
+def tap_node(pattern: str, timeout: float = 15, scroll: bool = True) -> str:
+    """Taps the first enabled node matching [pattern] once one shows, scrolling down while
+    looking if [scroll]. Returns "" when tapped, else what was seen, for the failure message."""
+    end = time.time() + timeout
+    seen = "nothing matching"
+    while time.time() < end:
+        matches = nodes_matching(pattern)
+        for node in matches:
+            b = node_bounds(node)
+            if b and node.get("enabled", "true") == "true":
+                sh(f"input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}")
+                return ""
+        if matches:
+            seen = "only disabled: " + ", ".join(f"{n.get('text') or n.get('content-desc')} ({n.get('class', '?').split('.')[-1]})" for n in matches)
+        if scroll:
+            sh("input swipe 540 1500 540 700 300")
+        time.sleep(1)
+    return seen
+
+
+def safe_mode_uninstall(apk: str, **_) -> None:
+    """GM-LOCK-063 + GM-TRAN-014 at Locked: a parent who forgot the code can still leave.
+
+    Locked, with a code nobody knows, covers Settings; Android's safe mode (hold "Power off",
+    then "Restart in safe mode", docs/TESTING.md) starts no downloaded app, so Guardian isn't
+    there to cover anything and Settings > Apps > Guardian Mode > Uninstall removes it with
+    no code. A normal restart afterwards is an ordinary phone again. What the parent is told
+    about a forgotten code on the phone is the JVM test gm_lock_063_settingTheCode...; at
+    Simple and Guided the ways out are the device test gm_tran_014_simpleAndGuided...."""
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, "service never started")
+    check(wait_for(lambda: "config" in read_state(), 30) is not None, "Guardian never saved its settings")
+    state = read_state()
+    salt = os.urandom(8).hex()
+    forgotten = str(int.from_bytes(os.urandom(4), "big") % 10**8).zfill(8)  # nobody knows it
+    state["config"]["lock"]["level"] = "LOCKED"
+    state.update({"lockCodeSalt": salt, "lockCodeHash": hashlib.sha256(f"{salt}:{forgotten}".encode()).hexdigest(), "unlockedUntil": 0})
+    write_state(state)
+    wake()
+    sh("input keyevent KEYCODE_HOME")
+    check(wait_for(service_running, 60) is not None, f"the service didn't come back with the lock set ({diagnosis()})")
+    sh("am start -a android.settings.SETTINGS")
+    covered = wait_for(card_activity_up, 20)
+    check(covered is not None, f"at Locked Settings wasn't covered before safe mode, so this proves nothing ({diagnosis()})")
+    sh("input keyevent KEYCODE_HOME")
+
+    try:
+        reboot_into_safe_mode()
+        wake()
+        check(in_safe_mode(), "the phone didn't boot in safe mode")
+        time.sleep(5)
+        check(not service_running(), "Guardian runs in safe mode")
+        measurements["Safe mode: home app"] = home_holders()
+        sh(f"am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{PKG}")
+        time.sleep(3)
+        check(not card_activity_up(), "Guardian's code screen covers Settings in safe mode")
+        on_screen = " | ".join(n.get("text", "") for n in dump_nodes(ui_dump()) if n.get("text"))[:600]
+        missed = tap_node(r"uninstall")
+        check(not missed, f"no Uninstall button to tap on Guardian's app info in safe mode ({missed}; screen: {on_screen})")
+        asked = wait_for(lambda: bool(nodes_matching(r"ok|uninstall")) and bool(nodes_matching(r".*uninstall.*\?.*")), 15, interval=1)
+        dialog = " | ".join(n.get("text", "") for n in dump_nodes(ui_dump()) if n.get("text"))[:600]
+        check(asked is not None, f"Android didn't ask to confirm the uninstall (screen: {dialog})")
+        missed = tap_node(r"ok|uninstall", timeout=5, scroll=False)
+        check(not missed, f"no OK to tap on the uninstall question ({missed}; screen: {dialog})")
+        gone = wait_for(lambda: not installed(PKG), 30)
+        measurements["Safe mode: Uninstall to Guardian gone"] = f"{gone:.0f} s" if gone is not None else "never"
+        check(gone is not None, f"Guardian is still installed 30 s after confirming the uninstall in safe mode (screen: {dialog})")
+    finally:
+        if in_safe_mode():
+            reboot()
+            wake()
+    check(not in_safe_mode(), "the phone is still in safe mode after a normal restart")
+    check(not installed(PKG), "Guardian came back after the restart")
+
+
 CHECKS = [
     ("gm_base_009_manifestAudit", manifest_audit, False),
     ("gm_perf_008_apkSize", apk_size, False),
@@ -1868,6 +1972,7 @@ CHECKS = [
     ("gm_photo_009_photosSurviveRestartUpdateAndReboot", photos_survive, True),
     ("gm_svc_006_survivesReboot", survives_reboot, True),
     ("gm_pause_043_gm_svc_006_pauseCardAfterReboot", pause_card_after_reboot, True),
+    ("gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode", safe_mode_uninstall, True),
 ]
 
 # Checks for bugs that aren't fixed yet, by check name: the id of their qa/daily/known-bugs.json

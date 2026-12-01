@@ -2,9 +2,14 @@ package app.guardianmode.device
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Build
+import android.util.Log
+import androidx.test.uiautomator.By
+import app.guardianmode.core.LockLevel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.guardianmode.protection.Notifications
 import app.guardianmode.support.DeviceRule
+import app.guardianmode.support.StubApp
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
@@ -23,6 +28,10 @@ import org.junit.runner.RunWith
 class ServiceDeviceTest {
     @get:Rule val rule = DeviceRule()
 
+    private companion object {
+        const val TAG = "ServiceDeviceTest"
+    }
+
     private fun title(n: Notification?) = n?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
 
     @Test fun gm_svc_001_persistentNotificationTextButtonsAndWhereItLeads() {
@@ -40,6 +49,39 @@ class ServiceDeviceTest {
         assertThat(rule.waitText("Guardian Mode is on")).isTrue()
         rule.tap("Guardian Mode is on")
         assertWithMessage("tapping it opens \"What my family can see\"").that(rule.waitText("What my family can see")).isTrue()
+    }
+
+    /**
+     * A swipe across the notification in the shade. Up to Android 13 a foreground service's
+     * notification stays; from Android 14 the parent can dismiss it. Either way protection keeps
+     * working (at Locked, Chase opened from outside Guardian is still covered, which takes the
+     * service's watch), and a dismissed notification is back once the home screen opens.
+     */
+    @Test fun gm_svc_002_swipingTheNotificationAway() {
+        rule.setLock(LockLevel.LOCKED)
+        assertThat(rule.waitUntil { rule.protectionNotification() != null }).isTrue()
+        rule.device.openNotification()
+        val row = By.text("Guardian Mode is on")
+        assertWithMessage("the notification in the shade").that(rule.waitFor(row, 8_000)).isTrue()
+        val y = rule.find(row).visibleBounds.centerY()
+        val w = rule.device.displayWidth
+        rule.device.swipe(w / 10, y, w * 9 / 10, y, 8)
+        val dismissed = rule.waitUntil(5_000) { rule.protectionNotification() == null }
+        Log.i(TAG, "GM-SVC-002 API ${Build.VERSION.SDK_INT}: swiped away=$dismissed")
+        if (rule.has(row) || rule.device.currentPackageName == "com.android.systemui") rule.closeShade()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            assertWithMessage("Android ${Build.VERSION.SDK_INT} keeps a foreground service's notification").that(dismissed).isFalse()
+        } else {
+            assertWithMessage("Android 14+ lets the parent swipe it away").that(dismissed).isTrue()
+        }
+
+        assertWithMessage("the service still runs").that(rule.shell("dumpsys activity services ${rule.pkg}/app.guardianmode.protection.GuardianService")).contains("ServiceRecord")
+        rule.open(StubApp.CHASE)
+        assertWithMessage("protection still covers Chase").that(rule.waitFor(rule.lockedCard("Chase"))).isTrue()
+        rule.back() // from the card to Guardian's home screen
+        assertThat(rule.waitFor(rule.shieldChip)).isTrue()
+        assertWithMessage("the notification is back once the home screen opens").that(rule.waitUntil(10_000) { rule.protectionNotification() != null }).isTrue()
+        assertThat(title(rule.protectionNotification()?.notification)).isEqualTo("Guardian Mode is on")
     }
 
     @Test fun gm_svc_004_askForHelpOpensHelp() {

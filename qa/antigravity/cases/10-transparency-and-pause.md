@@ -49,6 +49,7 @@ Suspect S-06. In solo mode, after triggering a pause card, the section is titled
 
 ### GM-TRAN-014 · Leaving Guardian without the code is still possible  `P1`
 The spec says the parent can always leave Guardian. With the code forgotten, write down every way out you find (safe mode, Settings at Simple and Guided, adb) and whether a parent could find it. This is for Nate's product decision, not a pass/fail.
+**In the cloud:** what must hold is that a way out exists at every level. `LockDeviceTest.gm_tran_014_simpleAndGuidedLeaveThroughAndroidWithoutTheCode` (API 29, 33, 36): at Simple and Guided, Guardian's app info (Uninstall, Force stop), Android's Home app choice and the uninstall screen open with no code screen and no code asked (nothing is confirmed, since that would remove the app running the test). At Locked, where all three are covered, the host check `gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode` removes Guardian from safe mode without the code. `adb uninstall` needs developer options, which a parent won't have on. Whether a parent could find safe mode on their own stays a product question for Nate.
 
 ### GM-TRAN-015 · Screen capture  `P1`
 Suspect S-02. `adb shell screencap` on this screen. Per `docs/SECURITY.md` it should be blocked (black).
