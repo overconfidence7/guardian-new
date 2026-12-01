@@ -11,7 +11,7 @@ From the partial run on 2026-10-19 (`2cd6b8e`, `gm-api36`). Fixes landed in PR #
 | S-06 | Confirmed, fixed (PR #8) | In solo mode the section reads "What Guardian did on this phone", events are not queued for a family that joins later, and linking a family starts the "told" list fresh. |
 | S-07 | Confirmed, fixed (PR #8) | Solo Help with no helper set now explains and offers "Call someone", which opens the dialer. |
 | S-08 | Confirmed, fixed | Five parent-facing hits (BUG-005). |
-| S-09 | Ruled out | At Locked the Pixel launcher got a code screen, but it showed the package name; now "This app is locked". |
+| S-09 | Ruled out on the Pixel, fixed | At Locked the Pixel launcher got a code screen, but it showed the package name; now "This app is locked". Android 11+ hides the launcher from Guardian's package lookups, which is why; on Android 10 every home app was allowed. `LockManager` no longer allows the old launcher at all, only its Recents screen (`GM-LOCK-040`). |
 | S-11 | Partly | Settings stayed uncovered in `GM-LOCK-041`; the run didn't record which permission was missing. Re-test. |
 | S-12 | Confirmed, fixed | Contacts was switched off from the permission manager without the code. The manager is now covered; permission prompts still show. |
 | S-13 | Confirmed, fixed | `GuardianBrain` now wires `CallTracker` with the screening role AND Contacts, so without the role no call counts as unknown: Sarah never arms the cards, and neither does a stranger until the role is held. The home chip tells the parent. |

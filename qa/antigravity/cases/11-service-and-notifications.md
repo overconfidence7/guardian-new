@@ -8,6 +8,8 @@
 ### GM-SVC-002 · Swiping it away  `P1`
 **Steps:** try to swipe the notification away on API 33, 34+ and the real phone.
 **Expect:** record whether it can be dismissed (Android 14+ lets users dismiss most foreground-service notifications) and, if so, whether protection keeps working afterwards (standard call + Chase) and whether the notification comes back.
+**Pass rule:** up to Android 13 a swipe leaves it. From Android 14 a swipe dismisses it; protection keeps working, and the notification is back the next time Guardian's home screen opens (every start of the service puts a missing one back), so protection never runs unseen for long.
+**In the cloud:** `ServiceDeviceTest.gm_svc_002_swipingTheNotificationAway` (API 29, 33, 36) swipes it in the shade at Locked, checks it stays (29, 33) or goes (36), that the service still runs and Chase opened from outside Guardian is still covered, then Back to the home screen brings the notification back within 10 s. The real phone stays with a person.
 
 ### GM-SVC-003 · Stopping it from Android's "Active apps"  `P0`
 **Steps:** API 33+: pull down Quick Settings, tap the "N active apps" button at the bottom, tap Stop next to Guardian Mode.

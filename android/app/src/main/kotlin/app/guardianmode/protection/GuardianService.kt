@@ -1,5 +1,6 @@
 package app.guardianmode.protection
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -49,13 +50,7 @@ class GuardianService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         foreground = ForegroundWatcher(this)
-        val paused = container.store.current.isPaused(System.currentTimeMillis())
-        ServiceCompat.startForeground(
-            this,
-            Notifications.ID_PROTECTION,
-            Notifications.protection(this, paused),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+        showProtection(paused = container.store.current.isPaused(System.currentTimeMillis()))
         ContextCompat.registerReceiver(
             this, receiver,
             IntentFilter().apply {
@@ -91,7 +86,11 @@ class GuardianService : LifecycleService() {
         }
     }
 
+    /** What the notification last said, so a start can put the same one back (GM-SVC-002). */
+    private var shownPaused = false
+
     private fun showProtection(paused: Boolean) {
+        shownPaused = paused
         ServiceCompat.startForeground(
             this, Notifications.ID_PROTECTION,
             Notifications.protection(this, paused),
@@ -101,6 +100,13 @@ class GuardianService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        // Android 14 and later let the parent swipe the notification away while protection
+        // keeps running. Every start (the home screen, an unlock, a boot) puts it back, so
+        // protection never runs for long without saying so (GM-SVC-002). Only when it's gone:
+        // re-posting it on every start could race a pause or resume that is changing it.
+        val nm = getSystemService(NotificationManager::class.java)
+        val showing = runCatching { nm.activeNotifications.any { it.id == Notifications.ID_PROTECTION } }.getOrDefault(true)
+        if (!showing) showProtection(shownPaused)
         return START_STICKY
     }
 

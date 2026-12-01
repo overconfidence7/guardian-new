@@ -116,6 +116,22 @@ class LockPolicyTest {
         assertTrue(LockPolicy.blocks("com.venmo", locked, family, unlocked = false))
     }
 
+    /** S-09: the phone's old launcher is a second home screen with every app on it. Only its Recents screen stays open. */
+    @Test
+    fun gm_lock_040_theOldLauncherIsCoveredButItsRecentsIsNot() {
+        val launchers = setOf("com.android.launcher3", "com.google.android.apps.nexuslauncher", "com.sec.android.app.launcher")
+        for (pkg in launchers) {
+            for (cls in listOf("com.android.launcher3.uioverrides.QuickstepLauncher", "$pkg.Launcher", "")) {
+                assertTrue(LockPolicy.blocks(pkg, locked, allowed, unlocked = false, className = cls, homeApps = launchers), "$pkg/$cls")
+            }
+            assertFalse(LockPolicy.blocks(pkg, locked, allowed, unlocked = false, className = "com.android.quickstep.RecentsActivity", homeApps = launchers), "$pkg Recents")
+            assertFalse(LockPolicy.blocks(pkg, locked, allowed, unlocked = true, className = "$pkg.Launcher", homeApps = launchers), "$pkg after the code")
+            assertFalse(LockPolicy.blocks(pkg, guided, allowed, unlocked = false, className = "$pkg.Launcher", homeApps = launchers), "$pkg at Guided")
+        }
+        // A Recents screen only counts in a home app: any other app naming an activity that way is covered.
+        assertTrue(LockPolicy.blocks("com.chase.sig.android", locked, allowed, unlocked = false, className = "com.chase.RecentsActivity", homeApps = launchers))
+    }
+
     @Test
     fun gm_lock_050_wrongCodeIsRefusedWithoutAWaitAtFirst() {
         val h = LockCode.hash("2580", "salt-1")

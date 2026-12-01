@@ -1,9 +1,15 @@
 package app.guardianmode
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.ResolveInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,6 +28,7 @@ import app.guardianmode.ui.cards.CardContent
 import app.guardianmode.ui.cards.CardKind
 import app.guardianmode.ui.cards.CardRequest
 import app.guardianmode.ui.components.unlockMessage
+import app.guardianmode.ui.lock.SetCodeForm
 import app.guardianmode.ui.lock.UnlockScreen
 import app.guardianmode.ui.theme.GuardianTheme
 import com.google.common.truth.Truth.assertThat
@@ -35,6 +42,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -238,6 +246,48 @@ class LockCodeTest {
         assertThat(store.current.lockCodeSalt).isNotEqualTo(oldSalt)
         assertThat(attempt("2580")).isEqualTo(UnlockResult.Wrong)
         assertThat(attempt("1470")).isEqualTo(UnlockResult.Unlocked)
+    }
+
+    /** S-09: the phone's old launcher (still installed, no longer home) is covered at Locked; only its Recents screen isn't. */
+    @Test fun gm_lock_040_theOldLauncherIsCoveredButItsRecentsIsNot() {
+        val launcher = "com.android.launcher3"
+        val info = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                packageName = launcher
+                name = "com.android.launcher3.uioverrides.QuickstepLauncher"
+                applicationInfo = ApplicationInfo().apply { packageName = launcher }
+            }
+        }
+        @Suppress("DEPRECATION")
+        shadowOf(context.packageManager).addResolveInfoForIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), info)
+        setUp(LockLevel.LOCKED)
+        assertThat(lock.otherHomeApps()).contains(launcher)
+        assertThat(lock.allowedPackages()).doesNotContain(launcher)
+        assertThat(lock.blocks(launcher, "com.android.launcher3.uioverrides.QuickstepLauncher")).isTrue()
+        assertThat(lock.blocks(launcher)).isTrue()
+        assertThat(lock.blocks(launcher, "com.android.quickstep.RecentsActivity")).isFalse()
+        attempt("2580")
+        assertThat(lock.blocks(launcher, "com.android.launcher3.uioverrides.QuickstepLauncher")).isFalse()
+    }
+
+    /** What a parent who forgot the code is told on the phone: only where the code is set. */
+    @Test fun gm_lock_063_settingTheCodeSaysWhoCanHelpIfItsForgotten() {
+        compose.setContent { GuardianTheme { SetCodeForm(onSet = {}) } }
+        compose.onNodeWithText("Write it down somewhere safe. If it's forgotten, the person who set up this phone can help.").assertExists()
+    }
+
+    /** No reset on the phone in this build: the code screen has no way round the code (GM-TRAN-014 covers the ways out). */
+    @Test fun gm_lock_063_theCodeScreenHasNoWayRoundAForgottenCode() {
+        setUp(LockLevel.LOCKED)
+        compose.setContent { GuardianTheme { UnlockScreen(tryUnlock = { lock.tryUnlock(it) }, onUnlocked = {}, onBack = {}) } }
+        for (word in listOf("forgot", "reset", "recover")) {
+            compose.onAllNodes(hasText(word, substring = true, ignoreCase = true)).assertCountEquals(0)
+        }
+        // Wrong guesses never open it, and soon each one has to wait.
+        val results = (1..6).map { attempt("%04d".format(it)) }
+        assertThat(results.none { it == UnlockResult.Unlocked }).isTrue()
+        assertThat(results.last()).isInstanceOf(UnlockResult.Wait::class.java)
+        assertThat(lock.blocks("com.android.settings")).isTrue()
     }
 
     @Test fun gm_lock_062_noCodeMeansNothingIsLocked() {

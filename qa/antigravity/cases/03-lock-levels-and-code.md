@@ -106,9 +106,12 @@ Try each and record covered / not covered / time:
 ### GM-LOCK-039 · Switching apps fast at Locked  `P1`
 **Steps:** use Recents to flip between Notes (allowed), Chase (blocked) and Settings (blocked) as fast as you can, ten times. Also try split screen with Notes and Settings, and picture-in-picture if any app offers it.
 **Expect:** a blocked app is never usable for more than about a second. No crash, no stack of duplicate cards (after the run, one Back press returns home).
+**In the cloud:** `LockDeviceTest.gm_lock_039_switchingAppsFastNeverLeavesALockedAppOpen` (API 29, 33, 36) flips Notes, Chase and Settings 300 ms apart with `am start`, ten rounds, each ending on Chase or Settings, which must end up under a card (either it came to the front and a card followed, or the card for the app before it came up first and it never reached the front). From Usage access it checks every time Chase or Settings came to the front was ended by a card or the next app within 5 s (the CI bar; the log records the longest against the 1 s target), then that one Back from the last card is Guardian's home screen. Recents' own buttons, split screen and picture-in-picture stay with a person: the stand-ins offer neither, and the emulator's Recents gestures differ per image.
 
 ### GM-LOCK-040 · The old launcher at Locked  `P1`
 See suspect S-09. Try every way to bring up the phone's stock launcher: a home-app chooser, Assistant, a widget, a launcher shortcut from a notification. Record each.
+**Expect:** the old launcher is covered by a code screen like any app the family didn't add; only its Recents screen (Quickstep's `RecentsActivity`, which it hosts while Guardian is home) stays open. Android's Home app choice is in Settings, which is covered; Home itself is Guardian.
+**In the cloud:** `LockPolicyTest` and `LockCodeTest` `gm_lock_040_theOldLauncherIsCoveredButItsRecentsIsNot` (the rule, and LockManager with a launcher registered), and `LockDeviceTest.gm_lock_040_theOldLauncherIsCovered` (API 29, 33, 36): starts each home activity other than Guardian's directly (as a shortcut or app info's "Open" would) and expects a code screen, or the launcher never in front; then Android's Home app choice is covered and Home is Guardian. The Assistant and widgets need Google's apps, which the CI images don't have.
 
 ### GM-LOCK-041 · Locked without overlay or Home role  `P1`
 See suspect S-11. Remove the Home role and deny overlay with adb, open Settings.
@@ -158,6 +161,7 @@ See suspect S-11. Remove the Home role and deny overlay with adb, open Settings.
 
 ### GM-LOCK-063 · Forgotten code  `P1`
 **Expect:** there's no reset on the phone in this build (helpers will reset it once linked). Write down exactly what a parent who forgot the code can do today, and whether the app tells them anywhere ("Write it down somewhere safe. If it's forgotten, the person who set up this phone can help." is the only hint). Confirm the safe-mode uninstall in `docs/TESTING.md` works on `gm-api36` and the real phone (ask Nate before doing it on the phone).
+**In the cloud:** `LockCodeTest.gm_lock_063_settingTheCodeSaysWhoCanHelpIfItsForgotten` (the hint where the code is set) and `gm_lock_063_theCodeScreenHasNoWayRoundAForgottenCode` (no forgot or reset link, wrong guesses never open it and soon wait). The host check `gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode` (API 29, 36) sets Locked with a code nobody knows, checks Settings is covered, restarts in safe mode the way holding "Power off" does (`persist.sys.safemode`, then a reboot), checks Guardian isn't running, taps Uninstall on Guardian's app info and OK, checks it's gone, and restarts normally. Today a parent who forgot the code can: ask whoever set the phone up (who can't reset it either until phones are linked), or remove Guardian from safe mode, or factory reset. The real phone stays with a person.
 
 ### GM-LOCK-064 · Stopping Guardian removes the lock  `P0`
 **Steps:** "Stop using Guardian Mode" > "Stop" > enter code.
