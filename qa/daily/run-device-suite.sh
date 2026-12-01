@@ -269,14 +269,29 @@ PY
       diag_pid=$!
       adb logcat -v time -b main,system,crash -s "${SYSTEM_TAGS[@]}" >> "$OUT/logcat-system.txt" 2>/dev/null &
       system_pid=$!
-      rest=$((SUITE_LIMIT - ($(date +%s) - suite_start)))
-      [ "$rest" -gt 900 ] || rest=900
-      run_suite resumed "$rest" "-Pandroid.testInstrumentationRunnerArguments.class=$left"
-      [ $rc -eq 0 ] || status=1
+      # One Gradle run per class (or single test): given a comma-separated list, the runner
+      # ran only the first class (2 tests of 18 entries on 12-01's API 29 branch run, and the
+      # same on 11-28 and 11-29), so the rest of the suite silently never ran.
+      IFS=',' read -ra entries <<< "$left"
+      resumed_start=$(date +%s)
+      n=0
+      for entry in "${entries[@]}"; do
+        rest=$((SUITE_LIMIT - ($(date +%s) - suite_start)))
+        [ "$rest" -gt 900 ] || rest=$((900 - ($(date +%s) - resumed_start)))
+        if [ "$rest" -le 60 ]; then
+          echo "::error title=$(basename "$OUT") instrumented::no time left to run the tests that never started from ${entry#app.guardianmode.} on (${#entries[@]} entries, $n run)"
+          status=1
+          break
+        fi
+        run_suite "resumed-$n" "$rest" "-Pandroid.testInstrumentationRunnerArguments.class=$entry"
+        [ $rc -eq 0 ] || status=1
+        mkdir -p "$OUT/instrumented-resumed/$n"
+        cp -r app/build/outputs/androidTest-results/connected/. "$OUT/instrumented-resumed/$n/" 2>/dev/null || true
+        n=$((n + 1))
+        [ -z "$stopped" ] || break
+      done
       timeout 120 adb logcat -d -v time > "$OUT/logcat-resumed.txt" 2>/dev/null || true
       kill "$diag_pid" "$system_pid" 2>/dev/null || true
-      mkdir -p "$OUT/instrumented-resumed"
-      cp -r app/build/outputs/androidTest-results/connected/. "$OUT/instrumented-resumed/" 2>/dev/null || true
     else
       echo "::warning title=$(basename "$OUT") instrumented::the dry run listed no test that hadn't started; Gradle's last lines: $(grep -vE '^\s*$' "$OUT/gradle-list.txt" | tail -6 | cut -c1-200 | tr '\n' ' ')"
     fi
