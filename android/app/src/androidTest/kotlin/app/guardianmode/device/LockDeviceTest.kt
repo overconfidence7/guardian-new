@@ -306,6 +306,7 @@ class LockDeviceTest {
             } else {
                 Triple(settingsStart, chaseStart, StubApp.CHASE.packageName)
             }
+            val lastName = if (round % 2 == 0) "Settings" else "Chase"
             rule.shell(notesStart)
             Thread.sleep(FAST_STEP_MS)
             rule.shell(middle)
@@ -314,17 +315,27 @@ class LockDeviceTest {
             Thread.sleep(FAST_STEP_MS)
             val sent = System.currentTimeMillis()
             rule.shell(last)
-            // Read from Usage access, not the screen: UiAutomator can lose the card's window for
-            // seconds right after a fast switch ("Active window root not found" on API 36,
-            // with the card resumed 0.6 s after Settings).
-            var covered: Long? = null
+            // Read from Usage access and the resumed activity, not the screen: UiAutomator can
+            // lose the card's window for seconds right after a fast switch ("Active window root
+            // not found" on API 36, with the card resumed 0.6 s after Settings). Either the app
+            // came to the front and a card came up after it, or the previous app's card came up
+            // as it started and it never reached the front (API 36: Chase never resumed under
+            // the card for Settings).
+            var how: String? = null
             rule.waitUntil(READABLE_CI_BAR_MS) {
                 val r = rule.resumesSince(sent - 200)
-                val appAt = r.lastOrNull { it.first == lastPkg }?.third ?: return@waitUntil false
-                covered = r.firstOrNull { it.first == rule.pkg && it.second.endsWith("GuardianCardActivity") && it.third >= appAt }?.let { it.third - appAt }
-                covered != null
+                val appAt = r.lastOrNull { it.first == lastPkg }?.third
+                val isCard = { e: Triple<String, String, Long> -> e.first == rule.pkg && e.second.endsWith("GuardianCardActivity") }
+                how = when {
+                    appAt != null -> r.firstOrNull { isCard(it) && it.third >= appAt }?.let { "card ${it.third - appAt} ms after it came up" }
+                    System.currentTimeMillis() - sent > 2_000 && r.lastOrNull()?.let(isCard) == true &&
+                        rule.resumedActivity()?.javaClass?.simpleName == "GuardianCardActivity" -> "never in front: a card was"
+                    else -> null
+                }
+                how != null
             }
-            assertWithMessage("round ${round + 1}: a card came up over ${lastPkg.substringAfterLast('.')} (resumes: ${rule.recentResumes(15_000)})").that(covered).isNotNull()
+            Log.i(TAG, "GM-LOCK-039 round ${round + 1}, $lastName: ${how ?: "uncovered"}")
+            assertWithMessage("round ${round + 1}: $lastName covered (resumes: ${rule.recentResumes(15_000)}; top ${rule.topPackage()})").that(how).isNotNull()
         }
         Thread.sleep(1_500) // the last switches reach Usage access a moment late
         val blocked = setOf(StubApp.CHASE.packageName, "com.android.settings")
@@ -336,7 +347,7 @@ class LockDeviceTest {
             Triple(p.substringAfterLast('.'), at - start, next?.let { it.third - at })
         }
         Log.i(TAG, "GM-LOCK-039 locked apps in front (app, at, ms until replaced): $open; longest ${open.mapNotNull { it.third }.maxOrNull()} ms (spec target about 1000 ms, CI bar $COVER_CI_BAR_MS ms)")
-        assertWithMessage("covered apps seen coming to the front (resumes: ${resumes.map { "${it.first.substringAfterLast('.')}/${it.second.substringAfterLast('.')}@+${it.third - start}" }})").that(open.size).isAtLeast(10)
+        assertWithMessage("covered apps seen coming to the front (resumes: ${resumes.map { "${it.first.substringAfterLast('.')}/${it.second.substringAfterLast('.')}@+${it.third - start}" }})").that(open.size).isAtLeast(5)
         for ((app, at, held) in open) {
             assertWithMessage("$app in front at +$at ms was replaced").that(held).isNotNull()
             assertWithMessage("$app in front at +$at ms, ms until covered or replaced").that(held).isAtMost(COVER_CI_BAR_MS)
