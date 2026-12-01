@@ -301,15 +301,30 @@ class LockDeviceTest {
         val notesStart = "am start -n ${StubApp.NOTES.component}"
         val start = System.currentTimeMillis()
         repeat(10) { round ->
-            val (middle, last, card) = if (round % 2 == 0) Triple(chaseStart, settingsStart, settings) else Triple(settingsStart, chaseStart, rule.lockedCard("Chase"))
+            val (middle, last, lastPkg) = if (round % 2 == 0) {
+                Triple(chaseStart, settingsStart, "com.android.settings")
+            } else {
+                Triple(settingsStart, chaseStart, StubApp.CHASE.packageName)
+            }
             rule.shell(notesStart)
             Thread.sleep(FAST_STEP_MS)
             rule.shell(middle)
             Thread.sleep(FAST_STEP_MS)
             rule.shell(notesStart)
             Thread.sleep(FAST_STEP_MS)
+            val sent = System.currentTimeMillis()
             rule.shell(last)
-            assertWithMessage("round ${round + 1}: the last app (${if (round % 2 == 0) "Settings" else "Chase"}) covered").that(rule.timeUntil(card, READABLE_CI_BAR_MS)).isNotNull()
+            // Read from Usage access, not the screen: UiAutomator can lose the card's window for
+            // seconds right after a fast switch ("Active window root not found" on API 36,
+            // with the card resumed 0.6 s after Settings).
+            var covered: Long? = null
+            rule.waitUntil(READABLE_CI_BAR_MS) {
+                val r = rule.resumesSince(sent - 200)
+                val appAt = r.lastOrNull { it.first == lastPkg }?.third ?: return@waitUntil false
+                covered = r.firstOrNull { it.first == rule.pkg && it.second.endsWith("GuardianCardActivity") && it.third >= appAt }?.let { it.third - appAt }
+                covered != null
+            }
+            assertWithMessage("round ${round + 1}: a card came up over ${lastPkg.substringAfterLast('.')} (resumes: ${rule.recentResumes(15_000)})").that(covered).isNotNull()
         }
         Thread.sleep(1_500) // the last switches reach Usage access a moment late
         val blocked = setOf(StubApp.CHASE.packageName, "com.android.settings")
@@ -326,7 +341,7 @@ class LockDeviceTest {
             assertWithMessage("$app in front at +$at ms was replaced").that(held).isNotNull()
             assertWithMessage("$app in front at +$at ms, ms until covered or replaced").that(held).isAtMost(COVER_CI_BAR_MS)
         }
-        // No stack of cards: one Back press from the last card returns home.
+        // No stack of cards: one Back press from the last card (over Chase) returns home.
         rule.back()
         assertWithMessage("one Back from the last card is Guardian's home screen").that(rule.waitFor(rule.shieldChip)).isTrue()
         assertThat(rule.has(rule.anyLockedCard)).isFalse()
