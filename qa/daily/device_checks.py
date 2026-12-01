@@ -86,10 +86,11 @@ def boot_id() -> str:
     return sh("cat /proc/sys/kernel/random/boot_id").strip()
 
 
-def reboot() -> float:
+def reboot(trigger=None) -> float:
     """Reboots the phone and waits for the boot to finish. Fails if the phone didn't really
     reboot: `adb reboot` can return without rebooting, and a check that then finds Guardian
-    running would pass without testing anything. Returns when boot_completed was seen."""
+    running would pass without testing anything. Returns when boot_completed was seen.
+    [trigger], when given, starts the reboot instead of `adb reboot` (the power menu)."""
     before = boot_id()
     if sdk() < 30:
         # Android 10 writes package state (an app's stopped flag, the preferred home app)
@@ -103,7 +104,10 @@ def reboot() -> float:
     global reboot_log
     reboot_log = Path("reboot-logcat.txt")
     capture = subprocess.Popen(["adb", "logcat", "-v", "time", "-T", "1"], stdout=reboot_log.open("w"), stderr=subprocess.STDOUT)
-    adb("reboot", ok=False)
+    if trigger is None:
+        adb("reboot", ok=False)
+    else:
+        trigger()
     time.sleep(10)
     try:
         completed = wait_for_boot(240)
@@ -1845,25 +1849,65 @@ def memory(apk: str, shrunk_apk: str | None = None, **_) -> None:
 
 
 def in_safe_mode() -> bool:
-    """Android sets ro.sys.safemode when it booted in safe mode."""
-    return sh("getprop ro.sys.safemode").strip() == "1"
+    """Android sets ro.sys.safemode when it booted in safe mode (and the window policy says so)."""
+    return sh("getprop ro.sys.safemode").strip() == "1" or "mSafeMode=true" in sh("dumpsys window policy")
 
 
-def reboot_into_safe_mode() -> None:
-    """What "Restart in safe mode" (hold Power off) does: set persist.sys.safemode, then
-    reboot. Android clears the property as it boots, so the next reboot is a normal one.
-    The shell may set it on user builds; the CI emulators are userdebug, so adb root is the
-    fallback."""
+def power_menu_to_safe_mode() -> str:
+    """The parent's way into safe mode, up to the last tap: hold the power button, then touch
+    and hold "Power off" until Android offers "Reboot to safe mode". Returns "" when that
+    question shows, else what was seen on the way, for the measurements."""
+    wake()
+    sh("input keyevent --longpress KEYCODE_POWER")
+    if wait_for(lambda: bool(nodes_matching(r"power off")), 10, interval=1) is None:
+        return "no power menu after holding power (" + " | ".join(n.get("text", "") for n in dump_nodes(ui_dump()) if n.get("text"))[:200] + ")"
+    found = nodes_matching(r"power off")
+    b = node_bounds(found[0]) if found else None
+    if not b:
+        return "the power menu's Power off went away before it could be held"
+    x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+    sh(f"input swipe {x} {y} {x} {y} 2000")  # touch and hold
+    if wait_for(lambda: bool(nodes_matching(r".*safe mode.*")), 10, interval=1) is None:
+        seen = " | ".join(n.get("text", "") for n in dump_nodes(ui_dump()) if n.get("text"))[:300]
+        sh("input keyevent KEYCODE_BACK")
+        return f"holding Power off didn't offer safe mode ({seen})"
+    return ""
+
+
+def reboot_into_safe_mode() -> str:
+    """Restarts in safe mode, the parent's way (the power menu) when this image offers it, else
+    the way that menu does it underneath: set persist.sys.safemode, then reboot. Android
+    clears the property as it boots, so the next restart is a normal one. Returns how."""
+    said = power_menu_to_safe_mode()
+    if not said:
+        def tap_ok() -> None:
+            missed = tap_node(r"ok|restart|reboot", timeout=5, scroll=False)
+            check(not missed, f"no OK on Android's safe mode question ({missed})")
+        reboot(trigger=tap_ok)
+        return "power menu"
+    measurements["Safe mode: power menu"] = said[:300]
+    sh("input keyevent KEYCODE_HOME")
     sh("setprop persist.sys.safemode 1")
     if sh("getprop persist.sys.safemode").strip() != "1":
         adb("root", ok=False)
         adb("wait-for-device", timeout=60)
         sh("setprop persist.sys.safemode 1")
-        said = sh("getprop persist.sys.safemode").strip()
+        got = sh("getprop persist.sys.safemode").strip()
         adb("unroot", ok=False)
         adb("wait-for-device", timeout=60)
-        check(said == "1", f"couldn't ask for safe mode (persist.sys.safemode reads {said!r} even as root)")
+        check(got == "1", f"couldn't ask for safe mode (persist.sys.safemode reads {got!r} even as root; power menu: {said})")
+        reboot()
+        return f"persist.sys.safemode as root (power menu: {said[:200]})"
     reboot()
+    return f"persist.sys.safemode (power menu: {said[:200]})"
+
+
+def safe_mode_state() -> str:
+    """What says whether this boot is in safe mode, for a failure message."""
+    log = sh("logcat -d -b main,system | grep -iE 'safe ?mode' | tail -3", timeout=60).strip().replace("\n", " / ")
+    policy = re.findall(r"mSafeMode=\w+", sh("dumpsys window policy"))
+    return (f"ro.sys.safemode={sh('getprop ro.sys.safemode').strip()!r} persist.sys.safemode={sh('getprop persist.sys.safemode').strip()!r} "
+            f"policy={policy[:1]} log: {log[:400] or 'nothing'}")
 
 
 def nodes_matching(pattern: str) -> list[dict[str, str]]:
@@ -1920,9 +1964,10 @@ def safe_mode_uninstall(apk: str, **_) -> None:
     sh("input keyevent KEYCODE_HOME")
 
     try:
-        reboot_into_safe_mode()
+        how = reboot_into_safe_mode()
+        measurements["Safe mode: restarted by"] = how
         wake()
-        check(in_safe_mode(), "the phone didn't boot in safe mode")
+        check(in_safe_mode(), f"the phone didn't boot in safe mode (restarted by {how}; {safe_mode_state()})")
         time.sleep(5)
         check(not service_running(), "Guardian runs in safe mode")
         measurements["Safe mode: home app"] = home_holders()
