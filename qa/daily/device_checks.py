@@ -2051,7 +2051,12 @@ def process_death_everywhere(apk: str, **_) -> None:
         wait_text("Phone lock", 10)
         # The button is at the foot of a long page. A tap while the page is still flinging only
         # stops the fling (the 12-02 branch run, API 29 and 36), so find it, let the page settle, then tap.
+        # Lock settings may open scrolled down, past its title, so they are known by the level names.
+        def in_lock_settings() -> bool:
+            return find_text("Guided") is not None and find_text("Locked") is not None
         for _ in range(3):
+            if in_lock_settings():
+                break
             for _ in range(7):
                 if find_text("Set up a lock"):
                     break
@@ -2059,9 +2064,9 @@ def process_death_everywhere(apk: str, **_) -> None:
                 time.sleep(1)
             time.sleep(2)
             tap_text("Set up a lock")
-            if wait_text("How locked down should this phone be?", 8):
+            if wait_for(in_lock_settings, 8, interval=1) is not None:
                 break
-        if not wait_text("How locked down should this phone be?", 2):
+        if not in_lock_settings():
             problems.append(f"lock settings: \"Set up a lock\" didn't open them ({screen_words(PKG)[:200]})")
         else:
             tap_text("Guided")
