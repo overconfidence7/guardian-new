@@ -1967,6 +1967,11 @@ def shield_bounds() -> tuple[int, int, int, int] | None:
     return next((node_bounds(n) for n in dump_nodes(ui_dump()) if "What my family can see." in n.get("content-desc", "")), None)
 
 
+def keyboard_up() -> bool:
+    """The soft keyboard is showing."""
+    return re.search(r"mInputShown=true|isInputViewShown=true", sh("dumpsys input_method")) is not None
+
+
 def lock_level(state: dict) -> str:
     """The saved lock level (the state file leaves out the default, Simple)."""
     return ((state.get("config") or {}).get("lock") or {}).get("level", "SIMPLE")
@@ -2053,7 +2058,16 @@ def process_death_everywhere(apk: str, **_) -> None:
         # stops the fling (the 12-02 branch run, API 29 and 36), so find it, let the page settle, then tap.
         # Lock settings may open scrolled down, past its title, so they are known by the level names.
         def in_lock_settings() -> bool:
-            return find_text("Guided") is not None and find_text("Locked") is not None
+            if find_text("Guided") is not None and find_text("Locked") is not None:
+                return True
+            # Lock settings with no code open on "Pick a code", whose field takes the focus, and on
+            # API 36 the keyboard then comes up over them and the UI dump reads only the keyboard
+            # (the 12-02 branch runs). Back with the keyboard up only closes it.
+            if keyboard_up():
+                sh("input keyevent KEYCODE_BACK")
+                time.sleep(1)
+                return find_text("Guided") is not None and find_text("Locked") is not None
+            return False
         for _ in range(3):
             if in_lock_settings():
                 break
@@ -2196,7 +2210,14 @@ def low_memory(apk: str, **_) -> None:
     unknown call and Chase, and the pause card must come. Whether Android killed Guardian on
     the way, how many apps it killed and how much memory was left go to the measurements."""
     fresh_app(apk)
-    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    if wait_for(service_running, 30) is None:
+        # On the 12-02 API 29 branch run, right after gm_fam_006 turned airplane mode off, Home
+        # after setup showed the old launcher and the service never started: press Home again.
+        print(f"  service not running 30 s after setup ({diagnosis()}; home: {home_holders()}); pressing Home again")
+        sh(f"cmd role add-role-holder android.app.role.HOME {PKG}")
+        wake()
+        sh("input keyevent KEYCODE_HOME")
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()}; home: {home_holders()})")
     broadcasts_idle()
     pid = guardian_pid()
     kills_before = low_memory_kills()
