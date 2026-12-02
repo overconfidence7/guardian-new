@@ -3,6 +3,8 @@ package app.guardianmode.ui.onboarding
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -26,7 +28,6 @@ import app.guardianmode.protection.GuardianService
 import app.guardianmode.protection.withFeature
 import app.guardianmode.ui.MainActivity
 import app.guardianmode.ui.theme.GuardianTheme
-import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.launch
 
 enum class Stage { ROLE, HELPER, WELCOME, CODE, SCAN, CONFIRM, CONSENT, LOCK_LEVEL, SET_CODE, DONE }
@@ -270,16 +271,12 @@ class OnboardingActivity : ComponentActivity() {
         }
     }
 
-    private fun friendlyError(t: Throwable): String {
-        val code = (t as? FirebaseFunctionsException)?.code
-        return when (code) {
-            FirebaseFunctionsException.Code.NOT_FOUND -> "That code didn't work. Double check it with your family member."
-            FirebaseFunctionsException.Code.FAILED_PRECONDITION -> "That code has expired. Ask your family member for a new one."
-            FirebaseFunctionsException.Code.UNAVAILABLE, FirebaseFunctionsException.Code.DEADLINE_EXCEEDED ->
-                "The phone isn't connected to the internet. Connect to Wi-Fi and try again."
-            else -> "That didn't work. Try again in a minute."
-        }
-    }
+    private fun friendlyError(t: Throwable): String = PairingErrors.text(t, online = isOnline())
+
+    private fun isOnline(): Boolean = runCatching {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
 
     companion object {
         private const val PROGRESS_PREFS = "onboarding_progress"

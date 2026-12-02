@@ -34,6 +34,7 @@ Helper wording for every event is in `firebase/functions/src/copy.ts`; the Funct
 ### GM-FAM-006 · Offline during pairing  `P1` `[B]`
 **Steps:** airplane mode on the emulator, enter a valid code.
 **Expect:** "The phone isn't connected to the internet. Connect to Wi-Fi and try again." No spinner forever (time it).
+**In the cloud:** `PairingErrorsTest` `gm_fam_006_...` (the message for no network, Firebase's network failure and a connection that failed underneath), and the host check `gm_fam_006_offlinePairingSaysSo` (API 29, 36): a plain install walked to "Enter your setup code", airplane mode on, a well-formed code and Continue; the offline message must show within 20 s (the time goes to the measurements). Was a bug: offline, Firebase Auth fails with a FirebaseNetworkException and a callable that can't connect fails as INTERNAL, so the page said "That didn't work. Try again in a minute."
 
 ## Live changes from the dashboard
 

@@ -1348,6 +1348,61 @@ def overlay_in_setup(apk: str, **_) -> None:
     sh("input keyevent KEYCODE_HOME")
 
 
+BATTERY_LINE = "Android won't put Guardian to sleep"
+
+
+def battery_exempt() -> bool:
+    """Guardian is on Android's battery optimization allowlist (what "Allow" on the battery dialog sets)."""
+    return re.search(rf"^\s*user,{re.escape(PKG)},", sh("dumpsys deviceidle whitelist"), re.M) is not None
+
+
+def battery_page_in_setup(apk: str, **_) -> None:
+    """GM-CONS-010: page 6 ("Keep Guardian awake") asks Android to let Guardian run in the
+    background. A plain install, walked to page 6 with "Not now" on the pages before it, then
+    Turn on: Android's own "always run in background?" question must come up, with an Allow
+    button, as Guardian's instruction ("Tap "Allow".") says. A real tap on Allow puts Guardian on
+    Android's battery allowlist and setup comes back on page 6 with the line ticked. What
+    Android said goes to the measurements. An emulator has no OEM battery screens (Samsung's
+    "Never sleeping apps", Motorola's own list); those stay a real-phone check."""
+    install_into_setup(apk, [])
+    sh(f"dumpsys deviceidle whitelist -{PKG}")
+    check(not battery_exempt(), f"Guardian is already allowed to run in the background straight after a plain install: {sh('dumpsys deviceidle whitelist').strip()[:300]}")
+    for n in range(1, 6):
+        check(tap_until("Not now", f"Step {n + 1} of 6", f"Step {n} of 6"), f"page {n + 1} didn't follow: {screen_words(PKG)}")
+    check(wait_for(lambda: showing("Step 6 of 6"), 10, interval=0.5) is not None, f"setup didn't reach page 6: {screen_words(PKG)}")
+    top = tap_to_leave_setup("Turn on", "Step 6 of 6")
+    found = [f"opened {top}"]
+    wait_for(lambda: any(n["text"] for n in ui_nodes() if n["pkg"] != PKG and n["pkg"]), 10, interval=0.5)
+    time.sleep(1)
+    nodes = [n for n in ui_nodes() if n["pkg"] != PKG and n["pkg"]]
+    words = node_words(nodes)
+    found.append(f"said: {words}")
+    allow = next((n for n in nodes if n["text"].strip().lower() == "allow" or n["res"] == "android:id/button1"), None)
+    found.append(f"button: {allow['text'] if allow else 'none'}")
+    if allow is None:
+        measurements["GM-CONS-010 battery"] = "; ".join(found)
+        check(False, f"Android's battery question has no Allow button, which Guardian's instruction tells the parent to tap: {'; '.join(found)}")
+    check(re.search(r"background|battery", words, re.I) is not None,
+          f"page 6's Turn on didn't open Android's question about running in the background: {'; '.join(found)}")
+    sh(f"input tap {allow['x']} {allow['y']}")
+    exempt = wait_for(battery_exempt, 10) is not None
+    back = wait_for(lambda: top_activity().startswith(PKG + "/"), 10, interval=0.5) is not None
+    if not back:
+        back_to_setup()
+    on_page = wait_for(lambda: showing("Step 6 of 6") or find_text("All set") is not None, 15, interval=1) is not None
+    if on_page:
+        wait_for(lambda: ticked(BATTERY_LINE), 10)
+    mark = "All set" if find_text("All set") else checklist_mark(BATTERY_LINE)
+    found += [f"allowlisted after Allow: {exempt}", f"back on page 6: {on_page}", f"\"{BATTERY_LINE}\": {mark}",
+              "OEM battery screens: none on an emulator (check on the real phone)"]
+    measurements["GM-CONS-010 battery"] = "; ".join(found)
+    note("gm_cons_010", "; ".join(found))
+    check(exempt, f"tapping Allow didn't put Guardian on Android's battery allowlist: {'; '.join(found)}")
+    check(on_page, f"setup didn't come back on page 6 after Allow: {screen_words(PKG)}; {'; '.join(found)}")
+    check(mark in ("All set", "Done"), f"\"{BATTERY_LINE}\" isn't ticked after Allow ({mark}); {'; '.join(found)}")
+    sh("input keyevent KEYCODE_HOME")
+
+
 def reinstall_starts_fresh(apk: str, **_) -> None:
     """GM-ROB-011: after uninstalling and installing again, setup starts fresh and nothing
     from before survives: no saved state or pictures, no protection running, not the home app."""
@@ -1710,14 +1765,33 @@ def cpu_ticks(pid: str) -> int | None:
         return None
 
 
+def loop_stats() -> dict:
+    """What GuardianService's watch loop says about itself in `dumpsys activity service`
+    (GuardianService.dump): how many looks it has taken, the wait after the last one, whether
+    the screen was on then, and how many waits of each length. Empty when it couldn't be read."""
+    out = sh(f"dumpsys activity service {SERVICE}")
+    m = re.search(r"watch loop: looks=(\d+) lastWaitMillis=(\d+) screenOn=(true|false)", out)
+    if not m:
+        return {}
+    waits = re.search(r"watch loop waits:(.*)", out)
+    return {"looks": int(m.group(1)), "lastWait": int(m.group(2)), "screenOn": m.group(3) == "true",
+            "waits": dict((int(k), int(v)) for k, v in re.findall(r"(\d+)ms=(\d+)", waits.group(1) if waits else ""))}
+
+
 def screen_off_idle(apk: str, **_) -> None:
-    """GM-PERF-011 (host side): with the screen off and no call, the service waits 30 s between
-    checks (core WatchCadenceTest), so Guardian's process should be idle nearly all the time.
-    Samples its CPU time over 60 s with the screen off; the bar is 2% of one core, which on
-    a phone is far less than the under-2%-a-day battery goal (docs/SPEC.md §2)."""
+    """GM-PERF-011 (host side) and GM-SVC-013: with the screen off and no call, the service waits
+    30 s between checks (core WatchCadenceTest), so Guardian's process should be idle nearly all
+    the time. Samples its CPU time over 60 s with the screen off; the bar is 2% of one core, which
+    on a phone is far less than the under-2%-a-day battery goal (docs/SPEC.md §2).
+
+    GM-SVC-013 reads the loop itself, as `dumpsys activity service` reports it: over the same
+    60 s it takes at most 3 looks and waits 30 s after each. Then, with the screen back on, it
+    must look again every few seconds, which shows the count is the loop's and not stuck."""
     fresh_app(apk)
     check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
     broadcasts_idle()
+    check(wait_for(lambda: loop_stats().get("looks", 0) > 0, 20) is not None,
+          f"dumpsys says nothing about Guardian's watch loop: {' '.join(sh(f'dumpsys activity service {SERVICE}').split())[-400:]}")
     hz_out = sh("getconf CLK_TCK").strip()
     hz = int(hz_out) if hz_out.isdigit() else 100
     sh("input keyevent KEYCODE_SLEEP")
@@ -1728,16 +1802,35 @@ def screen_off_idle(apk: str, **_) -> None:
         check(pid != "", "Guardian's process isn't running")
         before = cpu_ticks(pid)
         check(before is not None, f"couldn't read /proc/{pid}/stat")
+        loop_before = loop_stats()
         window = 60
         time.sleep(window)
         check(guardian_pid() == pid, f"Guardian's process changed during the sample ({pid} -> {guardian_pid() or 'none'})")
         after = cpu_ticks(pid)
+        loop_after = loop_stats()
         check(after is not None, f"couldn't read /proc/{pid}/stat after the sample")
         percent = (after - before) / hz / window * 100
         measurements["Screen off: Guardian CPU"] = f"{percent:.2f}% of one core over {window} s ({after - before} ticks at {hz} Hz)"
         check(percent < 2.0, f"Guardian used {percent:.2f}% of one core with the screen off and no call (bar: 2%; {after - before} ticks in {window} s)")
+        check(bool(loop_before) and bool(loop_after), f"couldn't read the watch loop from dumpsys (before: {loop_before}, after: {loop_after})")
+        looks_off = loop_after["looks"] - loop_before["looks"]
+        measurements["GM-SVC-013 screen off: watch loop"] = f"{looks_off} looks in {window} s, last wait {loop_after['lastWait']} ms; waits so far {loop_after['waits']}"
+        note("gm_svc_013", measurements["GM-SVC-013 screen off: watch loop"])
+        check(not loop_after["screenOn"] and loop_after["lastWait"] == 30_000,
+              f"with the screen off and no call the watch loop should wait 30 s; its last wait was {loop_after['lastWait']} ms (screen on: {loop_after['screenOn']})")
+        check(looks_off <= 3, f"the watch loop looked {looks_off} times in {window} s with the screen off and no call (30 s waits allow 3)")
     finally:
         wake()
+    time.sleep(5)
+    on_before = loop_stats()
+    time.sleep(30)
+    on_after = loop_stats()
+    check(bool(on_before) and bool(on_after), f"couldn't read the watch loop from dumpsys with the screen on (before: {on_before}, after: {on_after})")
+    looks_on = on_after["looks"] - on_before["looks"]
+    measurements["GM-SVC-013 screen on: watch loop"] = f"{looks_on} looks in 30 s, last wait {on_after['lastWait']} ms"
+    check(on_after["screenOn"] and on_after["lastWait"] <= 3_000 and looks_on >= 8,
+          f"with the screen back on the watch loop should look every 3 s or faster; it looked {looks_on} times in 30 s, "
+          f"last wait {on_after['lastWait']} ms (screen on: {on_after['screenOn']}; {diagnosis()})")
 
 
 def killed_after_call(apk: str, **_) -> None:
@@ -1846,6 +1939,344 @@ def memory(apk: str, shrunk_apk: str | None = None, **_) -> None:
     build = "shrunk build" if shrunk_apk else "debug build"
     measurements["Home screen PSS"] = f"{mb:.0f} MB ({build})"
     check(mb < 150, f"home screen PSS is {mb:.0f} MB on the {build} (bar: 150 MB)")
+
+
+def kill_guardian() -> str:
+    """Ends Guardian's process the way Android does when it needs the memory: kill -9, as root.
+    (`am kill` only takes cached processes, and Guardian runs a foreground service.) Returns the
+    pid it had."""
+    adb("root", ok=False)
+    time.sleep(3)
+    adb("wait-for-device")
+    pid = guardian_pid()
+    check(pid != "", f"Guardian's process wasn't running to kill ({diagnosis()})")
+    out = sh(f"kill -9 {pid}").strip()
+    check(wait_for(lambda: guardian_pid() != pid, 10) is not None, f"kill -9 {pid} didn't end Guardian's process ({out or 'no output'})")
+    return pid
+
+
+def guardian_crashes() -> list[str]:
+    """Guardian's crashes in the crash log since it was last cleared, one short line each."""
+    out = sh("logcat -d -b crash", timeout=60)
+    blocks = re.split(r"(?=FATAL EXCEPTION)", out)
+    return [" ".join(b.split())[:300] for b in blocks if re.search(rf"Process: {re.escape(PKG)}\b", b)]
+
+
+def shield_bounds() -> tuple[int, int, int, int] | None:
+    """Bounds of the home screen's shield chip ("<state>. What my family can see.")."""
+    return next((node_bounds(n) for n in dump_nodes(ui_dump()) if "What my family can see." in n.get("content-desc", "")), None)
+
+
+def lock_level(state: dict) -> str:
+    """The saved lock level (the state file leaves out the default, Simple)."""
+    return ((state.get("config") or {}).get("lock") or {}).get("level", "SIMPLE")
+
+
+def push_picture(name: str) -> str:
+    """A small PNG in Guardian's own files folder; returns its path on the phone."""
+    png = Path("gm-picture.png")
+    solid_png(png, PHOTO_RGB)
+    adb("push", str(png), "/data/local/tmp/gm-picture.png")
+    png.unlink()
+    sh(f"run-as {PKG} sh -c 'cat /data/local/tmp/gm-picture.png > files/{name}'")
+    sh("rm /data/local/tmp/gm-picture.png")
+    return f"/data/user/0/{PKG}/files/{name}"
+
+
+def process_death_everywhere(apk: str, **_) -> None:
+    """GM-ROB-001: on each screen in turn (a setup page, setup's lock code page, lock settings, a
+    pause card, the Help preview, the share page) the parent leaves Guardian, Android kills its
+    process, and the parent comes back by repeating what they did (Recents has none of these:
+    the home screen, cards, Help and the share page are all left out of it). Each must come
+    back without a crash, on a sensible screen, with nothing half saved: setup not marked done,
+    no lock code from nowhere, a lock level that was picked still picked, a shared picture once.
+    Every screen is tried and what each came back to goes to the measurements; the check fails
+    at the end with everything that went wrong."""
+    seen: list[str] = []
+    problems: list[str] = []
+
+    def come_back(where: str, expect: list[str], timeout: float = 20) -> str:
+        shown = wait_for(lambda: any(find_text(t) for t in expect), timeout, interval=1)
+        top = top_activity().split("/")[-1]
+        if shown is None:
+            problems.append(f"{where}: came back to none of {expect} ({top}: {screen_words('')[:200]})")
+            return ""
+        return next((t for t in expect if find_text(t)), "")
+
+    # A setup page, then setup's lock code page: a plain install, so the phone's own launcher is home.
+    install_into_setup(apk, [])
+    sh("logcat -b crash -c")
+    check(tap_until("Not now", "Step 2 of 6", "Step 1 of 6"), f"page 2 didn't follow: {screen_words(PKG)}")
+    sh("input keyevent KEYCODE_HOME")
+    wait_for(lambda: not top_activity().startswith(PKG + "/"), 10)
+    kill_guardian()
+    open_app(PKG)
+    back = come_back("setup page 2", ["Step 2 of 6", CONSENT_TITLES[1], "How will this phone be used?"])
+    seen.append(f"setup page 2 -> {back or 'nothing sensible'}")
+    if back and back not in ("Step 2 of 6", CONSENT_TITLES[1]):
+        problems.append(f"setup page 2: came back to {back!r}, not the page the parent was on")
+    if back:
+        for n in range(2, 7):
+            check(tap_until("Not now", f"Step {n + 1} of 6" if n < 6 else "How locked down should this phone be?", f"Step {n} of 6"),
+                  f"setup didn't move on from page {n}: {screen_words(PKG)}")
+        check(tap_text("Locked"), f"no \"Locked\" on the lock level page: {screen_words(PKG)}")
+        time.sleep(1)
+        check(tap_until("Next", "Pick a lock code", "How locked down should this phone be?"), f"the lock code page didn't follow: {screen_words(PKG)}")
+        sh("input keyevent KEYCODE_HOME")
+        wait_for(lambda: not top_activity().startswith(PKG + "/"), 10)
+        kill_guardian()
+        open_app(PKG)
+        back = come_back("setup's lock code page", ["Pick a lock code", "How locked down should this phone be?"])
+        state = read_state()
+        seen.append(f"setup lock code page -> {back or 'nothing sensible'} (saved: done={state.get('onboardingDone')}, "
+                    f"level={lock_level(state)}, code set={bool(state.get('lockCodeHash'))})")
+        if state.get("onboardingDone") is True:
+            problems.append("setup's lock code page: setup is marked done though no code was ever set")
+        if state.get("lockCodeHash"):
+            problems.append("setup's lock code page: a lock code is saved though none was typed")
+    sh("input keyevent KEYCODE_HOME")
+
+    # After setup: Guardian is the home screen, so the parent leaves for Notes, not Home.
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    broadcasts_idle()
+
+    # Lock settings: the shield, then "Set up a lock", then Guided.
+    wait_for(lambda: shield_bounds() is not None, 20)
+    shield = shield_bounds()
+    if shield is None:
+        problems.append(f"lock settings: no shield on the home screen ({screen_words(PKG)[:200]})")
+    else:
+        sh(f"input tap {(shield[0] + shield[2]) // 2} {(shield[1] + shield[3]) // 2}")
+        wait_text("Phone lock", 10)
+        tap_text_scrolling("Set up a lock", swipes=6)
+        if not wait_text("How locked down should this phone be?", 10):
+            problems.append(f"lock settings: \"Set up a lock\" didn't open them ({screen_words(PKG)[:200]})")
+        else:
+            tap_text("Guided")
+            picked = wait_for(lambda: lock_level(read_state()) == "GUIDED", 10) is not None
+            open_app(NOTES)
+            time.sleep(2)
+            kill_guardian()
+            sh("input keyevent KEYCODE_HOME")
+            home = wait_for(lambda: shield_bounds() is not None, 20) is not None
+            if not home:
+                problems.append(f"lock settings: Home after the kill didn't show Guardian's home screen ({top_activity()}: {screen_words('')[:200]})")
+            state = read_state()
+            seen.append(f"lock settings -> {'home' if home else 'nothing sensible'} (Guided saved before the kill: {picked}; after: "
+                        f"level={lock_level(state)}, code set={bool(state.get('lockCodeHash'))})")
+            if picked and lock_level(state) != "GUIDED":
+                problems.append(f"lock settings: the level picked before the kill was lost ({lock_level(state)})")
+            if state.get("lockCodeHash"):
+                problems.append("lock settings: a lock code is saved though none was typed")
+
+    # A pause card: a short unknown call, then Chase.
+    standard_call(talk_seconds=5)
+    wait_for(lambda: saved_call_end().endswith(("ago", "paused")), 30)
+    open_app(CHASE)
+    if not pause_card_within(8):
+        problems.append(f"card: no pause card for Chase after the call, so nothing to test ({diagnosis()})")
+    else:
+        open_app(NOTES)
+        time.sleep(2)
+        kill_guardian()
+        open_app(CHASE)
+        card_again = pause_card_within(8)
+        top = top_activity()
+        seen.append(f"pause card -> {'the card again' if card_again else top.split('/')[-1]}")
+        if not card_again and CHASE not in top:
+            problems.append(f"card: opening Chase again showed neither the card nor Chase ({top})")
+    sh("input keyevent KEYCODE_HOME")
+
+    # The Help preview, as Guardian opens it after the screen picture is taken.
+    path = push_picture("gm-help.png")
+    adb("root", ok=False)
+    time.sleep(3)
+    adb("wait-for-device")
+    sh(f"am start -n {PKG}/app.guardianmode.ui.help.HelpActivity --es preview {path}")
+    if not wait_text("Send this to your family?", 15):
+        problems.append(f"help: the preview didn't open ({top_activity()}: {screen_words(PKG)[:200]})")
+    else:
+        open_app(NOTES)
+        time.sleep(2)
+        kill_guardian()
+        sh("input keyevent KEYCODE_HOME")
+        wait_for(lambda: shield_bounds() is not None, 20)
+        tile = find_desc("Help")
+        for _ in range(3):
+            if tile is not None:
+                break
+            sh("input swipe 540 1600 540 700 300")  # the Help button is the last one, maybe below the fold
+            time.sleep(1)
+            tile = find_desc("Help")
+        if tile is None:
+            problems.append(f"help: no Help button on the home screen after the kill ({screen_words(PKG)[:200]})")
+        else:
+            sh(f"input tap {(tile[0] + tile[2]) // 2} {(tile[1] + tile[3]) // 2}")
+            back = come_back("help preview", ["Send this to your family?", "Ask your family for help"])
+            pictured = find_desc("Picture of your screen") is not None
+            seen.append(f"help preview -> {back or 'nothing sensible'}" + (f" (picture shown: {pictured})" if back.startswith("Send") else ""))
+            if back.startswith("Send") and not pictured:
+                problems.append("help: the preview came back without the picture it would send")
+    sh("input keyevent KEYCODE_HOME")
+
+    # The share page, shared to again after the kill.
+    source = push_picture("gm-share.png")
+    share = (f"am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file://{source} "
+             f"-n {PKG}/app.guardianmode.ui.home.SharePhotosActivity")
+    sh(share)
+    if not wait_text("Added to your photo card", 20):
+        problems.append(f"share: the first share didn't say it was added ({top_activity()}: {screen_words(PKG)[:200]})")
+    else:
+        open_app(NOTES)
+        time.sleep(2)
+        kill_guardian()
+        sh(share)
+        added = wait_text("Added to your photo card", 20)
+        photos = read_state().get("localPhotos", [])
+        files = [p.get("id") for p in photos if sh(f"run-as {PKG} ls files/photos/{p.get('id')}.jpg").strip().endswith(".jpg")]
+        seen.append(f"share page -> {'added' if added else screen_words(PKG)[:120]} ({len(photos)} pictures saved, {len(files)} with their file)")
+        if not added:
+            problems.append(f"share: sharing again after the kill didn't say it was added ({top_activity()})")
+        if len(photos) != 2 or len(files) != 2:
+            problems.append(f"share: expected the two shared pictures, each with its file; saved {len(photos)}, {len(files)} with files")
+    sh("input keyevent KEYCODE_HOME")
+
+    crashes = guardian_crashes()
+    if crashes:
+        problems.append(f"Guardian crashed: {' || '.join(crashes[:3])}")
+    measurements["GM-ROB-001 process death"] = "; ".join(seen)
+    note("gm_rob_001", "; ".join(seen))
+    check(not problems, f"{' | '.join(problems)} (came back: {'; '.join(seen)})")
+
+
+HEAVY_APPS = [
+    "com.android.chrome", "com.google.android.apps.maps", "com.google.android.youtube", "com.google.android.apps.photos",
+    "com.google.android.gm", "com.google.android.calendar", "com.google.android.apps.messaging", "com.google.android.contacts",
+    "com.android.contacts", "com.google.android.dialer", "com.android.settings", "com.android.camera2", NOTES,
+]
+
+
+def mem_available_mb() -> int:
+    m = re.search(r"MemAvailable:\s+(\d+) kB", sh("cat /proc/meminfo"))
+    return int(m.group(1)) // 1024 if m else -1
+
+
+def low_memory_kills() -> int:
+    """How many processes Android has killed for memory since boot, as its event log tells."""
+    out = sh("logcat -d -b events", timeout=60)
+    return len(re.findall(r"am_kill .*(?:lmk|low ?mem|empty|cached)|killinfo", out, re.I))
+
+
+def low_memory(apk: str, **_) -> None:
+    """GM-SVC-010: with the phone short of memory, protection still works. Every heavy app the
+    image has is opened, then a shell process takes all but about 250 MB of the memory left
+    (held until the end, at the foreground's priority, so Android's low-memory killer clears
+    the background first) and Guardian is told memory is critical. Then GM-PAUSE-001: an
+    unknown call and Chase, and the pause card must come. Whether Android killed Guardian on
+    the way, how many apps it killed and how much memory was left go to the measurements."""
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    broadcasts_idle()
+    pid = guardian_pid()
+    kills_before = low_memory_kills()
+    opened = [p for p in HEAVY_APPS if installed(p)]
+    for package in opened:
+        open_app(package)
+        time.sleep(4)
+    sh("input keyevent KEYCODE_HOME")
+    free_before = mem_available_mb()
+    hog_mb = max(0, min(1536, free_before - 250))
+    hog = subprocess.Popen(
+        ["adb", "shell", f"echo 0 > /proc/self/oom_score_adj; (head -c {hog_mb * 1048576} /dev/zero; sleep 600) | tail -c {hog_mb * 1048576} > /dev/null"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(15)
+        free_during = mem_available_mb()
+        trim = sh(f"am send-trim-memory {PKG} RUNNING_CRITICAL").strip()
+        kills = low_memory_kills() - kills_before
+        squeezed = f"{len(opened)} apps opened ({', '.join(p.split('.')[-1] for p in opened)}); {hog_mb} MB taken; MemAvailable {free_before} -> {free_during} MB; {kills} processes killed for memory; trim: {trim[:80] or 'sent'}"
+        check(free_during < free_before - hog_mb // 3 or kills > 0, f"the phone never got short of memory, so nothing here tests it: {squeezed}")
+        wake()
+        standard_call(talk_seconds=10)
+        saved_in = wait_for(lambda: saved_call_end().endswith(("ago", "paused")), 30)
+        saved = saved_call_end()
+        shown = pause_card_after_open()
+        after_pid = guardian_pid()
+        running = wait_for(service_running, 30) is not None
+        free_end = mem_available_mb()
+    finally:
+        sh("pkill -f 'sleep 600'")
+        hog.terminate()
+        try:
+            hog.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            hog.kill()
+    killed = "yes" if after_pid != pid else "no"
+    measurements["GM-SVC-010 low memory"] = f"{squeezed}; MemAvailable at the card {free_end} MB; Guardian killed on the way: {killed} ({pid} -> {after_pid or 'none'}); card: {shown}"
+    note("gm_svc_010", measurements["GM-SVC-010 low memory"])
+    check(saved_in is not None, f"Guardian never saved the unknown call's end with memory short: {saved}; {diagnosis()}; {squeezed}")
+    check(shown, f"no pause card for Chase with memory short ({squeezed}; Guardian killed on the way: {killed}; {'; '.join(open_notes)}; {diagnosis()}; Guardian's log: {guardian_log()})")
+    check(running, f"Guardian's service isn't running after the card with memory short ({diagnosis()})")
+
+
+def set_airplane_mode(on: bool) -> None:
+    if sdk() >= 30:
+        sh(f"cmd connectivity airplane-mode {'enable' if on else 'disable'}")
+    else:
+        adb("root", ok=False)
+        time.sleep(3)
+        adb("wait-for-device")
+        sh(f"settings put global airplane_mode_on {1 if on else 0}")
+        sh(f"am broadcast -a android.intent.action.AIRPLANE_MODE --ez state {'true' if on else 'false'}")
+    for radio in ("wifi", "data"):
+        sh(f"svc {radio} {'disable' if on else 'enable'}")
+
+
+def has_network() -> bool:
+    out = sh("dumpsys connectivity")
+    m = re.search(r"Active default network:\s*(\S+)", out)
+    return bool(m) and m.group(1).lower() != "none"
+
+
+def offline_pairing(apk: str, **_) -> None:
+    """GM-FAM-006: a setup code entered in airplane mode says the phone isn't connected, and
+    says it soon (no spinner forever). A plain install walked to "Enter your setup code", the
+    network turned off, a well-formed code typed and Continue tapped; the time to the message
+    goes to the measurements."""
+    sh(f"pm uninstall {PKG}")
+    adb("install", "-r", apk, timeout=300)
+    wake()
+    open_app(PKG)
+    check(wait_text("How will this phone be used?", 20), f"Guardian didn't open on the role choice ({top_activity()})")
+    check(tap_until("Make this phone simpler", "Make your phone easier to use.", "How will this phone be used?"), f"Welcome didn't follow: {screen_words(PKG)}")
+    check(tap_until("Set up with my family", "Enter your setup code", "Make your phone easier to use."), f"the code page didn't follow: {screen_words(PKG)}")
+    set_airplane_mode(True)
+    try:
+        offline = wait_for(lambda: not has_network(), 20) is not None
+        check(offline, f"the network didn't go away in airplane mode: {' '.join(re.findall(r'Active default network:.*', sh('dumpsys connectivity')))}")
+        field = find_desc("Setup code")
+        check(field is not None, f"no setup code field: {screen_words(PKG)}")
+        sh(f"input tap {(field[0] + field[2]) // 2} {(field[1] + field[3]) // 2}")
+        sh("input text ABCDEF")
+        time.sleep(1)
+        if not tap_text_scrolling("Continue", swipes=2):
+            sh("input keyevent KEYCODE_ENTER")  # the keyboard's Done submits too
+        tapped = time.time()
+        offline_text = "The phone isn't connected to the internet. Connect to Wi-Fi and try again."
+        took = wait_for(lambda: find_text(offline_text) is not None or find_text("That didn't work. Try again in a minute.") is not None
+                        or find_text("That code didn't work. Double check it with your family member.") is not None, 60, interval=1)
+        words = screen_words(PKG)
+        measurements["GM-FAM-006 offline pairing"] = f"{f'{time.time() - tapped:.0f} s' if took is not None else 'nothing in 60 s'} to: {words[:300]}"
+        note("gm_fam_006", measurements["GM-FAM-006 offline pairing"])
+        check(took is not None, f"no message within 60 s of Continue in airplane mode (a spinner forever?): {words}")
+        check(offline_text in words, f"in airplane mode the code page should say {offline_text!r}; it says: {words}")
+        check(took < 20, f"the offline message took {took:.0f} s (bar: 20 s)")
+    finally:
+        set_airplane_mode(False)
+        wait_for(has_network, 30)
+    sh("input keyevent KEYCODE_HOME")
 
 
 def in_safe_mode() -> bool:
@@ -2002,6 +2433,7 @@ CHECKS = [
     ("gm_cons_003_homeRoleRequestComesBackTicked", home_role_in_setup, True),
     ("gm_cons_005_usageAccessOpensOnGuardiansSwitch", usage_access_in_setup, True),
     ("gm_cons_006_displayOverOtherAppsInstructionMatchesSettings", overlay_in_setup, True),
+    ("gm_cons_010_batteryPageAsksAndroidAndComesBackTicked", battery_page_in_setup, True),
     ("gm_rob_011_reinstallStartsFresh", reinstall_starts_fresh, True),
     ("gm_svc_001_serviceRunsAfterSetup", service_starts, True),
     ("gm_priv_023_noBannedCapabilitiesInPractice", no_banned_capabilities, True),
@@ -2010,13 +2442,16 @@ CHECKS = [
     ("gm_rob_012_upgradeFromTheTestingBuild", upgrade_from_testing_build, True),
     ("gm_svc_008_forceStopThenHome", force_stop_then_home, True),
     ("gm_racc_004_installWhileStoppedWarnsOnceGuardianRunsAgain", install_while_stopped, True),
-    ("gm_perf_011_screenOffServiceIsIdle", screen_off_idle, True),
+    ("gm_perf_011_gm_svc_013_screenOffServiceIsIdle", screen_off_idle, True),
     ("gm_svc_003_stoppedFromActiveAppsComesBackOnHome", stopped_from_active_apps, True),
     ("gm_svc_009_unknownCallDuringDoze", doze_call, True),
     ("gm_pause_042_processKilledAfterCall", killed_after_call, True),
     ("gm_photo_009_photosSurviveRestartUpdateAndReboot", photos_survive, True),
     ("gm_svc_006_survivesReboot", survives_reboot, True),
     ("gm_pause_043_gm_svc_006_pauseCardAfterReboot", pause_card_after_reboot, True),
+    ("gm_fam_006_offlinePairingSaysSo", offline_pairing, True),
+    ("gm_svc_010_pauseCardWithMemoryShort", low_memory, True),
+    ("gm_rob_001_processDeathOnEveryScreen", process_death_everywhere, True),
     ("gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode", safe_mode_uninstall, True),
 ]
 
@@ -2067,6 +2502,7 @@ def main() -> int:
               f"after {time.time() - current['start']:.0f} s; checks before it: {', '.join(done[:-1]) or 'none'}", flush=True)
         sys.exit(1)
     signal.signal(signal.SIGTERM, stopped_from_outside)
+    began = time.time()
     for name, fn, needs_device in CHECKS:
         if needs_device and args.no_device:
             continue
@@ -2110,6 +2546,10 @@ def main() -> int:
         case.set("time", f"{time.time() - start:.1f}")
     # Which checks passed and what they measured, readable through the API like the failures.
     passed = [c.get("name") for c in suite if len(c) == 0]
+    # How long the checks took, against run-device-suite.sh's 45-minute limit.
+    slowest = sorted(((float(c.get("time", "0")), c.get("name")) for c in suite), reverse=True)[:3]
+    measurements["Host checks: time"] = f"{(time.time() - began) / 60:.1f} min; slowest: " + ", ".join(f"{n} {t / 60:.1f} min" for t, n in slowest)
+    note("time", measurements["Host checks: time"])
     summary = f"passed: {', '.join(passed) or 'none'}; " + "; ".join(f"{k}: {v}" for k, v in measurements.items() if "Permissions not named" not in k and "library" not in k)
     print(f"::notice title={args.suite} summary::{summary[:3500].replace('%', '%25').replace(chr(10), '%0A')}")
     suite.set("tests", str(len(suite)))
