@@ -2049,8 +2049,19 @@ def process_death_everywhere(apk: str, **_) -> None:
     else:
         sh(f"input tap {(shield[0] + shield[2]) // 2} {(shield[1] + shield[3]) // 2}")
         wait_text("Phone lock", 10)
-        tap_text_scrolling("Set up a lock", swipes=6)
-        if not wait_text("How locked down should this phone be?", 10):
+        # The button is at the foot of a long page. A tap while the page is still flinging only
+        # stops the fling (the 12-02 branch run, API 29 and 36), so find it, let the page settle, then tap.
+        for _ in range(3):
+            for _ in range(7):
+                if find_text("Set up a lock"):
+                    break
+                sh("input swipe 540 1600 540 900 400")
+                time.sleep(1)
+            time.sleep(2)
+            tap_text("Set up a lock")
+            if wait_text("How locked down should this phone be?", 8):
+                break
+        if not wait_text("How locked down should this phone be?", 2):
             problems.append(f"lock settings: \"Set up a lock\" didn't open them ({screen_words(PKG)[:200]})")
         else:
             tap_text("Guided")
@@ -2133,13 +2144,17 @@ def process_death_everywhere(apk: str, **_) -> None:
         kill_guardian()
         sh(share)
         added = wait_text("Added to your photo card", 20)
+        wait_for(lambda: len(read_state().get("localPhotos", [])) >= 2, 10)
         photos = read_state().get("localPhotos", [])
+        share_pages = sh("dumpsys activity activities").count("SharePhotosActivity")
         files = [p.get("id") for p in photos if sh(f"run-as {PKG} ls files/photos/{p.get('id')}.jpg").strip().endswith(".jpg")]
         seen.append(f"share page -> {'added' if added else screen_words(PKG)[:120]} ({len(photos)} pictures saved, {len(files)} with their file)")
         if not added:
             problems.append(f"share: sharing again after the kill didn't say it was added ({top_activity()})")
         if len(photos) != 2 or len(files) != 2:
-            problems.append(f"share: expected the two shared pictures, each with its file; saved {len(photos)}, {len(files)} with files")
+            problems.append(f"share: expected the two shared pictures, each with its file; saved {len(photos)}, {len(files)} with files "
+                            f"({[(p.get('id', '')[-8:], p.get('createdAt')) for p in photos]}; share page records: {share_pages}; "
+                            f"Guardian's log: {guardian_log(4)})")
     sh("input keyevent KEYCODE_HOME")
 
     crashes = guardian_crashes()
