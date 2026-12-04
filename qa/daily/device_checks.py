@@ -266,10 +266,18 @@ def wake() -> None:
     """Screen on and past the lock screen. Right after a boot one dismiss can be dropped (the
     same thing DeviceRule.wake retries for), and an app opened then stays behind the lock
     screen, so this tries until the lock screen is gone."""
-    sh("input keyevent KEYCODE_WAKEUP")
+    def tap(command: str) -> None:
+        # On API 29 `wm dismiss-keyguard` has hung for a full minute right after the screen
+        # came back on (GM-PERF-011, 12-03). A hung try is just a dropped try: the loop asks again.
+        try:
+            sh(command, timeout=20)
+        except subprocess.TimeoutExpired:
+            print(f"  wake: `{command}` didn't return in 20 s; trying again")
+
+    tap("input keyevent KEYCODE_WAKEUP")
     for _ in range(10):
-        sh("wm dismiss-keyguard")
-        sh("input keyevent 82")
+        tap("wm dismiss-keyguard")
+        tap("input keyevent 82")
         time.sleep(1)
         if not keyguard_showing():
             return
