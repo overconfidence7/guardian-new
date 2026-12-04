@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -117,11 +118,17 @@ fun HomeScreen(ui: HomeUi, now: ZonedDateTime, actions: HomeActions, modifier: M
     }
 }
 
+/** Text scale from which the home screen's header stacks instead of sitting side by side. */
+private const val LARGE_TEXT = 1.5f
+
+/** displayLarge's size at normal text (Theme.kt). */
+private const val CLOCK_SP = 56f
+
 @Composable
 private fun Header(ui: HomeUi, actions: HomeActions, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
+        val clock = @Composable { clockModifier: Modifier ->
+            Column(clockModifier) {
                 Text(
                     ui.time,
                     style = MaterialTheme.typography.displayLarge,
@@ -130,7 +137,21 @@ private fun Header(ui: HomeUi, actions: HomeActions, modifier: Modifier = Modifi
                 )
                 Text(ui.date, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
             }
+        }
+        // At the largest text sizes the clock and date get the whole width and the shield
+        // goes under them; beside the shield the time broke onto two lines ("9:" / "41") and
+        // the month split mid-word (GM-HOME-014). The family's text size scales the typography
+        // and the phone's own setting scales sp, so both count.
+        val scale = LocalDensity.current.fontScale * MaterialTheme.typography.displayLarge.fontSize.value / CLOCK_SP
+        if (scale >= LARGE_TEXT) {
+            clock(Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
             ShieldChip(ui, actions::onShield)
+        } else {
+            Row(verticalAlignment = Alignment.Top) {
+                clock(Modifier.weight(1f))
+                ShieldChip(ui, actions::onShield)
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(ui.greeting, style = MaterialTheme.typography.bodyLarge, color = Guardian.colors.muted)
