@@ -1933,8 +1933,11 @@ def memory(apk: str, shrunk_apk: str | None = None, **_) -> None:
     # dumpsys meminfo sometimes comes back empty or cut short on the API 29 emulator
     # (2026-11-24), so read it up to three times and, if it never parses, say what it returned.
     out, m = "", None
-    for _ in range(3):
-        out = sh(f"dumpsys meminfo {PKG}")
+    # On 12-04 it printed the all-processes summary for the package name although Guardian
+    # was running (no process matched), so later tries ask by pid instead.
+    for attempt in range(3):
+        target = (guardian_pid().split() or [PKG])[0] if attempt else PKG
+        out = sh(f"dumpsys meminfo {target}")
         m = re.search(r"TOTAL PSS:\s+(\d+)", out) or re.search(r"^\s*TOTAL\s+(\d+)", out, re.M)
         if m:
             break
