@@ -53,6 +53,7 @@ Covered in GM-FAM-020.
 ### GM-HOME-014 · Long content  `P2`
 **Steps:** set `parentName` to a 40-character name, a tile label of 30 characters, a reminder title of 80 characters.
 **Expect:** nothing overlaps or runs off the screen at 360 dp wide with font scale 2.0. Text wraps or ellipsizes cleanly.
+The clock stays on one line and the date breaks only between words (at 2x the shield chip sits under them).
 
 ### GM-HOME-015 · Switching away and back to the home app  `P1`
 **Steps:** in Settings > Apps > Default apps, pick the stock launcher. Then switch back to Guardian.
