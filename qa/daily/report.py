@@ -301,6 +301,12 @@ def main() -> None:
     lines.append(f"| **all** | {total} | {sum(a['passing'] for a in areas.values())} | {sum(a['known bug'] for a in areas.values())} | "
                  f"{sum(a['failing'] for a in areas.values())} | {sum(a['person'] for a in areas.values())} | {sum(a['not automated'] for a in areas.values())} |")
     lines.append("")
+    # Say which baseline case is failing and why, so its row isn't an unnamed failure (it only
+    # restates a suite's problems, which are listed above).
+    baseline_failed = sorted((r for r in failed if r.classname == "Baseline"), key=lambda r: r.name)
+    if baseline_failed:
+        lines += ["Failing baseline cases follow from the suites above: " + "; ".join(
+            f"{r.cases[0]} · {catalog[r.cases[0]].title if r.cases[0] in catalog else ''} ({r.message})" for r in baseline_failed) + ".", ""]
     if p0_gaps:
         lines += ["## P0 cases not automated yet", "", *[f"- {c.id} · {c.title}" for c in p0_gaps], ""]
     if measurements:

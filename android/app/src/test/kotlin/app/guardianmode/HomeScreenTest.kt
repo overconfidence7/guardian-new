@@ -2,7 +2,9 @@ package app.guardianmode
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -239,6 +241,20 @@ class HomeScreenTest {
         val width = rule.onRoot().fetchSemanticsNode().boundsInRoot.width
         assertThat(rule.offScreenSideways(width)).isEmpty()
         rule.onNodeWithText("Good morning, $name").assertExists()
+        // The clock stays on one line and the date breaks only between words (12-03 baseline:
+        // "9:" / "41" and "Octob" / "er 16" beside the shield).
+        val time = rule.textLayout(ui.time)
+        assertThat(time.lineCount).isEqualTo(1)
+        val date = rule.textLayout(ui.date)
+        val splitWords = (0 until date.lineCount - 1).map { date.getLineEnd(it) }
+            .filter { end -> ui.date.getOrNull(end - 1)?.isLetterOrDigit() == true && ui.date.getOrNull(end)?.isLetterOrDigit() == true }
+        assertThat(splitWords).isEmpty()
+    }
+
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.textLayout(text: String): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        return results.single()
     }
 
     /**
