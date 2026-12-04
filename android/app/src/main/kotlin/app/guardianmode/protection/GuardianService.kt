@@ -22,6 +22,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.FileDescriptor
+import java.io.PrintWriter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Keeps protection running, with the persistent notification Play requires. Watches
@@ -125,8 +129,24 @@ class GuardianService : LifecycleService() {
             }
             if (brain.callActive) brain.onTick()
             val pause = WatchCadence.pauseMillis(screenOn, brain.callActive, brain.isArmed(), brain.lockedLevel)
+            looks.incrementAndGet()
+            lastWait = pause
+            lastScreenOn = screenOn
+            waits.merge(pause, 1L) { a, b -> a + b }
             withTimeoutOrNull(pause) { wake.receive() }
         }
+    }
+
+    // What the watch loop has done, for `adb shell dumpsys activity service <this service>`:
+    // with the screen off and no call it should be waiting 30 s at a time (GM-SVC-013).
+    private val looks = AtomicLong()
+    private val waits = ConcurrentHashMap<Long, Long>()
+    @Volatile private var lastWait = 0L
+    @Volatile private var lastScreenOn = true
+
+    override fun dump(fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
+        writer.println("watch loop: looks=${looks.get()} lastWaitMillis=$lastWait screenOn=$lastScreenOn")
+        writer.println("watch loop waits: " + waits.toSortedMap().entries.joinToString(" ") { "${it.key}ms=${it.value}" })
     }
 
     override fun onDestroy() {

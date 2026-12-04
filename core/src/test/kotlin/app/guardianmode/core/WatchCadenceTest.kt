@@ -6,7 +6,8 @@ import kotlin.test.assertEquals
 /**
  * qa/antigravity/cases/17-performance-and-battery.md GM-PERF-011, the rule part: how long
  * GuardianService's watch loop waits between checks. What that costs the CPU with the screen
- * off is measured on the emulator by qa/daily/device_checks.py (gm_perf_011_screenOffServiceIsIdle).
+ * off is measured on the emulator by qa/daily/device_checks.py (gm_perf_011_gm_svc_013_screenOffServiceIsIdle, which also reads the
+ * running loop's waits from dumpsys).
  */
 class WatchCadenceTest {
     private fun wait(screenOn: Boolean, call: Boolean = false, armed: Boolean = false, locked: Boolean = false) =

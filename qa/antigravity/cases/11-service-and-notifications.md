@@ -43,6 +43,7 @@
 ### GM-SVC-010 · Low memory  `P1`
 **Steps:** on `gm-api29-budget`, open many heavy apps (Chrome with tabs, camera, maps if present), then do GM-PAUSE-001.
 **Expect:** the service is still alive (`adb shell dumpsys activity services app.guardianmode.debug`) and the card appears. Record if Android killed it.
+**In the cloud:** the host check `gm_svc_010_pauseCardWithMemoryShort` (API 29, 36) opens every heavy app the image has, then a shell process takes all but about 250 MB of the memory left and holds it at the foreground's priority (so Android's low-memory killer clears the background first), and Guardian is told memory is critical (`am send-trim-memory ... RUNNING_CRITICAL`). Then a 10 s unknown call and Chase: the pause card must come and the service must be running. Memory left, how many processes Android killed and whether Guardian was one of them go to the measurements. The phone must really be short (memory dropped or something killed), or the check fails saying nothing was tested.
 
 ### GM-SVC-011 · Notification permission denied  `P1`
 **Steps:** API 33+: revoke POST_NOTIFICATIONS.
@@ -53,6 +54,7 @@
 
 ### GM-SVC-013 · Battery: the service sleeps when it should  `P1`
 **Steps:** see GM-PERF-010. Check the poll loop: with the screen off and no call, logcat or `dumpsys` should show the service mostly idle (30 s waits).
+**In the cloud:** GuardianService reports its watch loop in `adb shell dumpsys activity service app.guardianmode.debug/app.guardianmode.protection.GuardianService` (looks taken, the last wait, waits of each length). The host check `gm_perf_011_gm_svc_013_screenOffServiceIsIdle` (API 29, 36) turns the screen off with no call and, over 60 s, expects at most 3 looks with the last wait 30 s, alongside under 2% of one core; then with the screen back on, a look every 3 s or faster (at least 8 in 30 s), which shows the count is live. The 30 s rule itself is `WatchCadenceTest`. Battery over hours stays GM-PERF-010's.
 
 ### GM-SVC-014 · The notification always says the state the parent just chose  `P1`
 **Steps:** from the shade, "Pause for 1 hour", then at once "Turn back on"; repeat a few times, quickly.

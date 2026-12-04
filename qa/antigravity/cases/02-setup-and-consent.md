@@ -57,6 +57,7 @@ Android 11 and later ignore the app's package for this screen and always open th
 
 ### GM-CONS-010 · Battery page  `P1`
 **Expect:** Android's "Let app always run in background?" dialog. After Allow, ticked. On the real phone (likely Samsung or Motorola), note whether the OEM has its own extra battery screen Guardian doesn't mention (Samsung "Never sleeping apps", Motorola "Battery optimization"). Report what extra steps a parent would need.
+**In the cloud:** the host check `gm_cons_010_batteryPageAsksAndroidAndComesBackTicked` (API 29, 36) walks a plain install to page 6 with "Not now" on the pages before it, taps Turn on, and expects Android's own question about running in the background with an Allow button (what Android said goes to the measurements). A real tap on Allow must put Guardian on Android's battery allowlist (`dumpsys deviceidle whitelist`) and bring setup back on page 6 with "Android won't put Guardian to sleep" ticked. Emulators have no OEM battery screens, so Samsung's and Motorola's extra steps stay a real-phone check.
 
 ### GM-CONS-011 · "Not now" and "Skip for now" really skip  `P0`
 **Steps:** fresh install. Page 1 "Turn on", then "Skip for now" without granting. Page 2 "Not now". Page 3 "Turn on" then grant only Phone state, then "Skip for now". Finish setup.

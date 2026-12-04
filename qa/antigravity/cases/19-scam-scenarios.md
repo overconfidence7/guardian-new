@@ -61,6 +61,7 @@ Scammers learn the rules. Unknown number calls, silenced; calls again within 3 m
 
 ### GM-SCAM-009 · WhatsApp or other internet calls  `P1`
 Android's call state doesn't cover VoIP apps, so a WhatsApp call never arms anything (`docs/POLICY.md` §2). Can't be tested without accounts; confirm on the real phone only if Nate wants to, with his own WhatsApp. Otherwise mark SKIP and keep it in the report's "not covered" list, because many scams now come by WhatsApp.
+**In the cloud:** not automated. A real WhatsApp call needs a Play Store image, a Google account and two WhatsApp accounts, which CI emulators don't have; a stand-in app that holds its own call would only test the stand-in, not the way WhatsApp places calls, and the outcome is the known gap above, not something a test can pass. It stays in the "not covered" list.
 
 ### GM-SCAM-010 · Your own scenario  `P1`
 Invent at least two more from current scam reports you know about (romance scams that run for weeks, fake package delivery texts that lead to a call, "your grandson's lawyer" follow-ups, QR codes on parking meters). Run them and write them up like the ones above.
