@@ -121,10 +121,17 @@ class GuardianService : LifecycleService() {
             val brain = container.brain
             val screenOn = power.isInteractive
             if (screenOn && container.capabilities.has(Capability.USAGE_ACCESS)) {
-                foreground.poll()?.let { front ->
-                    val pkg = front.packageName
-                    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    brain.onForeground(pkg, label, front.className)
+                val label = { pkg: String -> runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
+                val now = System.currentTimeMillis()
+                val front = foreground.poll()
+                if (front != null) {
+                    coverRetry.onFront(front, container.lock.blocks(front.packageName, front.className), now)
+                    brain.onForeground(front.packageName, label(front.packageName), front.className)
+                } else {
+                    coverRetry.due(now) { container.lock.blocks(it.packageName, it.className) }?.let { app ->
+                        Log.w(TAG, "No code screen came up over ${app.packageName}; asking again")
+                        brain.onForeground(app.packageName, label(app.packageName), app.className)
+                    }
                 }
             }
             if (brain.callActive) brain.onTick()
@@ -139,6 +146,7 @@ class GuardianService : LifecycleService() {
 
     // What the watch loop has done, for `adb shell dumpsys activity service <this service>`:
     // with the screen off and no call it should be waiting 30 s at a time (GM-SVC-013).
+    private val coverRetry = LockedCoverRetry()
     private val looks = AtomicLong()
     private val waits = ConcurrentHashMap<Long, Long>()
     @Volatile private var lastWait = 0L
