@@ -73,7 +73,7 @@ Try each and record covered / not covered / time:
 - the Google search bar or Assistant ("open settings")
 - the volume panel's settings button
 - the battery or storage notification
-**Expect:** every one ends on the code screen. Anything that leaves Settings usable is a P0 bug.
+**Expect:** every one ends on the code screen. Anything that leaves Settings usable is a P0 bug. If a code screen's launch is dropped, Guardian asks for it again within a couple of seconds while Settings is still in front (LockedCoverRetryTest).
 
 ### GM-LOCK-032 · Uninstalling Guardian is covered  `P0` `[AVD]`
 **Steps:** at Locked, try: Settings > Apps > Guardian > Uninstall (should be covered before you get there); `adb shell am start -a android.intent.action.DELETE -d package:app.guardianmode.debug`; the Play Store app page (on `gm-api36-play`).
