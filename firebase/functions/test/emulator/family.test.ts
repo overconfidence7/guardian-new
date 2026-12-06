@@ -11,7 +11,9 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  disableNetwork,
   doc,
+  enableNetwork,
   getDoc,
   getDocs,
   onSnapshot,
@@ -261,6 +263,47 @@ describe("live changes", () => {
   it("GM-FAM-010 the check-in time a helper sets is copied to the device doc for the sweep", async () => {
     await updateDoc(doc(sarah.db, configPath()), { "checkIn.deadline": "09:30", ...helperBy(sarah, "Sarah") });
     expect(await eventually(async () => ((await deviceRef().get()).get("checkIn.deadline") === "09:30" ? true : undefined))).toBe(true);
+  });
+
+  it("GM-FAM-011 three changes made while the phone is offline reach it within 10 seconds of reconnecting, latest last, none lost", async () => {
+    // The phone's live listener, as CloudSync.listen keeps one on config/current.
+    const seen: { fontScale: unknown; columns: unknown; fromCache: boolean; at: number }[] = [];
+    const off = onSnapshot(doc(phone.db, configPath()), { includeMetadataChanges: true }, (snap) => {
+      seen.push({ fontScale: snap.get("display.fontScale"), columns: snap.get("home.columns"), fromCache: snap.metadata.fromCache, at: Date.now() });
+    });
+    try {
+      await eventually(() => Promise.resolve(seen.some((s) => !s.fromCache) ? true : undefined));
+      const before = seen.at(-1)!;
+      expect(before.fontScale).not.toBe(1.4);
+
+      await disableNetwork(phone.db); // airplane mode
+      const changes: DocumentData[] = [{ "display.fontScale": 1.3 }, { "home.columns": 2 }, { "display.fontScale": 1.4 }];
+      for (const change of changes) {
+        await updateDoc(doc(sarah.db, configPath()), { ...change, ...helperBy(sarah, "Sarah") });
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      await new Promise((r) => setTimeout(r, 2_000)); // "wait"
+      const offline = seen.length;
+      expect(seen.every((s) => s.fontScale === before.fontScale && s.columns === before.columns), "nothing reaches an offline phone").toBe(true);
+
+      const reconnected = Date.now();
+      await enableNetwork(phone.db);
+      const caughtUp = await eventually(
+        () => Promise.resolve(seen.slice(offline).find((s) => !s.fromCache && s.fontScale === 1.4 && s.columns === 2)),
+        10_000,
+      );
+      expect(caughtUp.at - reconnected).toBeLessThan(10_000);
+      // Out of order would be the first change showing after the last one.
+      const after = seen.slice(offline).map((s) => s.fontScale);
+      const latestAt = after.indexOf(1.4);
+      expect(after.slice(latestAt), `font sizes the phone saw after reconnecting: ${after.join(", ")}`).not.toContain(1.3);
+      const config = (await getDoc(doc(phone.db, configPath()))).data()!;
+      expect(config).toMatchObject({ display: { fontScale: 1.4 }, home: { columns: 2 } });
+    } finally {
+      off();
+      await enableNetwork(phone.db);
+      await updateDoc(doc(sarah.db, configPath()), { "home.columns": 3, ...helperBy(sarah, "Sarah") });
+    }
   });
 
   it("GM-FAM-012 the parent's change and a helper's change made at once both survive", async () => {

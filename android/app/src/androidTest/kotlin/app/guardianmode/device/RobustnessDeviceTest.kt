@@ -1,9 +1,11 @@
 package app.guardianmode.device
 
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import app.guardianmode.core.EventType
 import app.guardianmode.core.LockLevel
+import app.guardianmode.data.Pairing
 import app.guardianmode.support.DeviceFixtures
 import app.guardianmode.support.DeviceFixtures.SARAH
 import app.guardianmode.support.DeviceFixtures.UNKNOWN
@@ -12,6 +14,7 @@ import app.guardianmode.support.DeviceRule
 import app.guardianmode.support.StubApp
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,11 +23,16 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
+import java.util.regex.Pattern
 
 /** qa/antigravity/cases/16-robustness.md, the parts that run inside the app's own process. */
 @RunWith(AndroidJUnit4::class)
 class RobustnessDeviceTest {
     @get:Rule val rule = DeviceRule()
+
+    private companion object {
+        const val TAG = "RobustnessDeviceTest"
+    }
 
     /**
      * Partial: the time zone change (the rule restores the original afterwards). Turning
@@ -49,6 +57,58 @@ class RobustnessDeviceTest {
             "Paused until " + java.time.Instant.ofEpochMilli(until - it).atZone(zone).format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
         }
         assertWithMessage("pause end in $target time").that(rule.waitUntil(12_000) { shown.any { s -> rule.seen(By.text(s)) } }).isTrue()
+    }
+
+    /** Android's own error dialogs: a crash or "isn't responding". */
+    private val errorDialog = By.text(Pattern.compile(".*(keeps stopping|has stopped|isn.t responding|Close app).*", Pattern.CASE_INSENSITIVE))
+
+    /**
+     * GM-ROB-005, Track B with no internet: a phone linked to a family (its cloud link started,
+     * as at app start) with Wi-Fi and mobile data off. Calls reach this test through the
+     * emulator console at 10.0.2.2, which the phone's network carries, so the unknown call is
+     * placed just before the network goes; the host check gm_rob_005_offlineUnknownCallSilenced...
+     * places one with the phone already offline. Offline, the pause card still covers Chase,
+     * the Locked level still covers Settings, what the family would hear about waits in the
+     * outbox, no error dialog shows and Guardian doesn't crash. Sending the queue later is
+     * GM-FAM-041 (firebase/functions/test/emulator/family.test.ts); solo mode never starts the
+     * cloud link at all (CloudStartupTest.gm_perf_007_...).
+     */
+    @Test fun gm_rob_005_offlinePairedPhoneKeepsProtectingAndQueuesEvents() {
+        rule.setState(DeviceFixtures.familyState.copy(pairing = Pairing("fam", "dev", "Sarah")))
+        val pid = rule.shell("pidof ${rule.pkg}").trim()
+        rule.container.cloud.start()
+        rule.answeredCall(UNKNOWN, talkMillis = 3_000)
+        rule.setOffline(true)
+        try {
+            assertWithMessage("the phone is offline (${rule.networkSummary()})").that(rule.waitUntil(20_000) { !rule.hasNetwork() }).isTrue()
+
+            // The pause card after the unknown call.
+            rule.open(StubApp.CHASE)
+            assertWithMessage("the pause card covers Chase offline").that(rule.waitFor(rule.pauseCard)).isTrue()
+            assertThat(rule.seen(By.text("Call Sarah first"))).isTrue()
+            rule.tap("I'm fine, continue")
+            assertThat(rule.waitGone(rule.pauseCard)).isTrue()
+            rule.goHome()
+
+            // The lock.
+            rule.setLock(LockLevel.LOCKED)
+            rule.shell("am start -a android.settings.SETTINGS")
+            assertWithMessage("Settings is covered offline").that(rule.waitFor(rule.lockedCard("Settings"))).isTrue()
+            rule.back()
+            rule.goHome()
+
+            // Nothing went out, and nothing was lost: the events wait in the outbox.
+            val saved = runBlocking { rule.container.store.update { it } }
+            val queued = saved.outbox.map { it.type }
+            Log.i(TAG, "GM-ROB-005 offline outbox: $queued; shared: ${saved.sharedEvents.map { it.type }}")
+            assertWithMessage("the pause card and its answer wait in the outbox").that(queued).containsAtLeast(EventType.PAUSE_SHOWN, EventType.PAUSE_CONTINUED)
+            assertWithMessage("no Android error dialog offline (on screen: ${rule.screenSummary().take(300)})").that(rule.has(errorDialog)).isFalse()
+            assertWithMessage("Guardian's process lived through it").that(rule.shell("pidof ${rule.pkg}").trim()).isEqualTo(pid)
+            assertThat(rule.ownLogcat()).doesNotContain("FATAL EXCEPTION")
+        } finally {
+            rule.container.cloud.stop()
+            rule.setOffline(false)
+        }
     }
 
     @Test fun gm_rob_013_rapidTapsDontDoubleAct() {

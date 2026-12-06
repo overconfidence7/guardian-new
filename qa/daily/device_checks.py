@@ -2101,6 +2101,17 @@ def process_death_everywhere(apk: str, **_) -> None:
             kill_guardian()
             sh("input keyevent KEYCODE_HOME")
             home = wait_for(lambda: shield_bounds() is not None, 20) is not None
+            if not home and top_activity().startswith("com.google.android.gms/"):
+                # On the 12-06 API 36 branch run Google Play services' own account screen
+                # ("Something went wrong") came up over Home here, nothing Guardian opened.
+                # Close it the way the parent would and press Home again.
+                gms = f"{top_activity()}: {screen_words('')[:120]}"
+                measurements["GM-ROB-001 Google Play services screen over Home"] = gms
+                note("gm_rob_001", f"closed Google Play services' screen over Home: {gms}")
+                sh("input keyevent KEYCODE_BACK")
+                time.sleep(1)
+                sh("input keyevent KEYCODE_HOME")
+                home = wait_for(lambda: shield_bounds() is not None, 20) is not None
             if not home:
                 problems.append(f"lock settings: Home after the kill didn't show Guardian's home screen ({top_activity()}: {screen_words('')[:200]})")
             state = read_state()
@@ -2331,6 +2342,63 @@ def offline_pairing(apk: str, **_) -> None:
     sh("input keyevent KEYCODE_HOME")
 
 
+def set_radios(on: bool) -> None:
+    """Wi-Fi and mobile data on or off. Unlike airplane mode, the emulator's modem keeps taking
+    calls (adb emu gsm, from the host, not through the phone's network)."""
+    for radio in ("wifi", "data"):
+        sh(f"svc {radio} {'enable' if on else 'disable'}")
+
+
+def ringtone_playing() -> bool:
+    return any("USAGE_NOTIFICATION_RINGTONE" in line and "state:started" in line for line in sh("dumpsys audio").splitlines())
+
+
+def offline_calls(apk: str, **_) -> None:
+    """GM-ROB-005, the calls: a phone linked to a family with no internet (Wi-Fi and data off)
+    still silences an unknown caller (no ringtone while it rings) and shows the pause card for
+    Chase after the call, with no Android error dialog; the card waits in the outbox. Calls
+    come from the emulator console on the host, which the phone's network doesn't carry; the
+    instrumented test (RobustnessDeviceTest.gm_rob_005_...) can't place calls offline, since
+    it reaches the console through the phone's network."""
+    fresh_app(apk)
+    write_state({"onboardingDone": True, "pairing": {"familyId": "fam", "deviceId": "dev", "helperName": "Sarah"}})
+    wake()
+    sh("input keyevent KEYCODE_HOME")
+    check(wait_for(service_running, 30) is not None, f"the service never started on the linked phone ({diagnosis()})")
+    broadcasts_idle()
+    crashes_before = len(guardian_crashes())
+    set_radios(False)
+    try:
+        offline = wait_for(lambda: not has_network(), 20) is not None
+        check(offline, f"the network didn't go away with Wi-Fi and data off: {' '.join(re.findall(r'Active default network:.*', sh('dumpsys connectivity')))}")
+        adb("emu", "gsm", "call", UNKNOWN)
+        check(wait_for(lambda: call_state() == 1, 15) is not None, "the unknown call never rang offline")
+        audible = wait_for(ringtone_playing, 6, interval=0.25) is not None
+        adb("emu", "gsm", "accept", UNKNOWN, ok=False)
+        if wait_for(lambda: call_state() == 2, 3) is None:
+            sh("input keyevent KEYCODE_CALL")
+        check(wait_for(lambda: call_state() == 2, 10) is not None, "couldn't answer the unknown call offline")
+        time.sleep(5)
+        adb("emu", "gsm", "cancel", UNKNOWN, ok=False)
+        wait_for(lambda: call_state() == 0, 10)
+        time.sleep(2)
+        shown = pause_card_after_open(CHASE)
+        words = screen_words("")
+        errors = re.findall(r"[^.]*(?:keeps stopping|has stopped|isn.t responding)[^.]*", words, re.I)
+        outbox = [e.get("type") for e in read_state().get("outbox", [])]
+        measurements["GM-ROB-005 offline"] = f"unknown call audible: {audible}; pause card: {shown}; outbox: {outbox}; error dialogs: {errors or 'none'}"
+        note("gm_rob_005", measurements["GM-ROB-005 offline"])
+        check(not audible, "the unknown caller rang out loud with the phone offline")
+        check(shown, f"no pause card for Chase after an unknown call offline ({'; '.join(open_notes)}; {diagnosis()}; Guardian's log: {guardian_log()})")
+        check(not errors, f"an error dialog showed offline: {errors}")
+        check("PAUSE_SHOWN" in outbox, f"the pause card isn't waiting in the outbox offline: {outbox}")
+        check(len(guardian_crashes()) == crashes_before, f"Guardian crashed offline: {guardian_crashes()[crashes_before:]}")
+    finally:
+        set_radios(True)
+        wait_for(has_network, 30)
+    sh("input keyevent KEYCODE_HOME")
+
+
 def in_safe_mode() -> bool:
     """Android sets ro.sys.safemode when it booted in safe mode (and the window policy says so)."""
     return sh("getprop ro.sys.safemode").strip() == "1" or "mSafeMode=true" in sh("dumpsys window policy")
@@ -2502,6 +2570,7 @@ CHECKS = [
     ("gm_svc_006_survivesReboot", survives_reboot, True),
     ("gm_pause_043_gm_svc_006_pauseCardAfterReboot", pause_card_after_reboot, True),
     ("gm_fam_006_offlinePairingSaysSo", offline_pairing, True),
+    ("gm_rob_005_offlineUnknownCallSilencedAndPauseCard", offline_calls, True),
     ("gm_svc_010_pauseCardWithMemoryShort", low_memory, True),
     ("gm_rob_001_processDeathOnEveryScreen", process_death_everywhere, True),
     ("gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode", safe_mode_uninstall, True),

@@ -81,6 +81,7 @@ class DeviceRule(
     private val removed = linkedSetOf<StubApp>()
     private val contactIds = mutableListOf<Long>()
     private var originalTimeZone: String? = null
+    private var networkOff = false
     private var cpuAwake: PowerManager.WakeLock? = null
 
     /**
@@ -124,6 +125,8 @@ class DeviceRule(
     }
 
     override fun finished(description: Description) {
+        // First: hanging up goes through the emulator console, which needs the network.
+        if (networkOff) runCatching { setOffline(false) }
         runCatching { hangUpEverything() }
         installed.forEach { runCatching { shell("pm uninstall ${it.packageName}") } }
         removed.forEach { runCatching { shell("pm install -r ${it.apkOnDevice}") } }
@@ -346,6 +349,35 @@ class DeviceRule(
         if (originalTimeZone == null) originalTimeZone = TimeZone.getDefault().id
         asShell(Manifest.permission.SET_TIME_ZONE) { context.getSystemService(AlarmManager::class.java).setTimeZone(id) }
     }
+
+    /**
+     * Takes the phone's internet away (Wi-Fi and mobile data off) or gives it back; put back in
+     * [finished] if a test leaves it off. With [airplane], airplane mode too where the shell may
+     * switch it (`cmd connectivity airplane-mode`, Android 11 and later; on Android 10 it needs
+     * root, so only the radios go off there). Airplane mode also stops the emulator's calls, so
+     * tests that need calls while offline leave it out.
+     */
+    fun setOffline(offline: Boolean, airplane: Boolean = false) {
+        if (offline) networkOff = true
+        if (Build.VERSION.SDK_INT >= 30 && (airplane || !offline)) {
+            runCatching { shell("cmd connectivity airplane-mode ${if (offline) "enable" else "disable"}") }
+        }
+        shell("svc wifi ${if (offline) "disable" else "enable"}")
+        shell("svc data ${if (offline) "disable" else "enable"}")
+        if (!offline) {
+            networkOff = false
+            if (!waitUntil(30_000) { hasNetwork() }) Log.w(TAG, "the network didn't come back within 30 s: ${networkSummary()}")
+        }
+    }
+
+    /** Whether Android has a default network, as `dumpsys connectivity` says (adb's view). */
+    fun hasNetwork(): Boolean {
+        val m = Regex("Active default network:\\s*(\\S+)").find(shell("dumpsys connectivity"))
+        return m != null && m.groupValues[1].lowercase() != "none"
+    }
+
+    fun networkSummary(): String = shell("dumpsys connectivity").lines()
+        .filter { it.contains("Active default network") || it.contains("NetworkAgentInfo") }.take(4).joinToString(" | ") { it.trim().take(160) }
 
     /** Saves a contact in the phone's own Contacts app, the way the parent would. */
     fun addPhoneContact(name: String, number: String) = asShell(Manifest.permission.WRITE_CONTACTS, Manifest.permission.READ_CONTACTS) {

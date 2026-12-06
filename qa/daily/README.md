@@ -21,7 +21,7 @@ Workflow `.github/workflows/nightly.yml` ("Daily tests"), 08:17 UTC, or by hand 
 
 A device run can't hang: `run-device-suite.sh` stops the instrumented suite when no test starts or finishes for 20 minutes, after 110 minutes in all, or when the emulator stops answering adb (after pressing power from the emulator console once, and saying whether that woke it). If the suite ends in the middle of a test (the emulator died or stopped answering, or the test process crashed), that test fails saying so, with the last crash and watchdog lines Android logged, the emulator is cold-started if it or Android's package service doesn't answer, and the tests that never started run in a second pass, so one lost emulator doesn't silently drop the rest of the suite. Before each host check `device_checks.py` makes sure the emulator answers and cold-starts it if not; if it still doesn't, that is one failure (`emulatorAnswersAdb`) and the remaining checks are skipped.
 
-The report says what newly failed, which known bugs are still open (or now pass), which suites produced nothing (usually a compile error), coverage per area, the P0 cases still not automated, and measurements (APK size, memory, reboot-to-protection time).
+The report says what newly failed, which known bugs are still open (or now pass), which suites produced nothing (usually a compile error), coverage per area, the P0 cases still not automated, measurements (APK size, memory, reboot-to-protection time), and the screen-by-screen read-through of the parent's text (GM-COPY-003), whose flagged rows the daily review can suggest rewrites for.
 
 ## The daily check
 

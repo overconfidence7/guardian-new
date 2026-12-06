@@ -3,17 +3,21 @@ package app.guardianmode
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.guardianmode.cloud.CloudSync
 import app.guardianmode.core.EventType
+import app.guardianmode.core.GuardianEvent
 import app.guardianmode.core.Reminder
 import app.guardianmode.core.ReminderSchedule
 import app.guardianmode.data.LocalState
@@ -26,6 +30,7 @@ import app.guardianmode.ui.home.RemindersScreen
 import app.guardianmode.ui.theme.GuardianTheme
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -36,6 +41,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.Duration
 
 /** Help (12-help-and-reminders.md), photos (05-photos.md) and the reminders list. */
 @RunWith(AndroidJUnit4::class)
@@ -121,6 +127,113 @@ class HelpPhotosRemindersTest {
         assertThat((after.sharedEvents + after.outbox).map { it.type }).doesNotContain(EventType.HELP_REQUESTED)
         assertThat(after.outbox).isEqualTo(before.outbox)
         assertThat(after.sharedEvents).isEqualTo(before.sharedEvents)
+    }
+
+    private fun pictureInHelpDir(name: String): File {
+        val dir = File(app.cacheDir, "help").apply { mkdirs() }
+        return File(dir, name).also { f ->
+            f.outputStream().use { Bitmap.createBitmap(108, 234, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 82, it) }
+        }
+    }
+
+    private fun helpRequests(): List<GuardianEvent> =
+        runBlocking { app.container.store.update { it } }.sharedEvents.filter { it.type == EventType.HELP_REQUESTED }
+
+    /** Lets the read on Dispatchers.IO finish and its result reach the main thread. */
+    private fun settle() {
+        repeat(20) {
+            Thread.sleep(50)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        rule.waitForIdle()
+    }
+
+    /**
+     * GM-HELP-007, with the upload failing as it does offline: "It didn't send" with the
+     * case's words, "Try again" and "Call Sarah"; the picture is kept and nothing is recorded.
+     * Then, back online, "Try again" sends it: "Sent", one HELP_REQUESTED with the note, and
+     * the picture is gone. The real airplane-mode walk is HelpDeviceTest.gm_help_007_...
+     */
+    @Test fun gm_help_007_offlineSendSaysItDidntSendAndTryAgainWorks() {
+        withState(UiChecks.familyState())
+        val picture = pictureInHelpDir("gm-help-007.jpg")
+        val uploads = mutableListOf<String>()
+        var online = false
+        app.container.cloud.helpUploadOverride = { bytes, id ->
+            assertThat(bytes).isNotEmpty()
+            uploads += id
+            if (online) "families/fam/devices/dev/help/$id.jpg" else null
+        }
+        try {
+            ActivityScenario.launch<HelpActivity>(HelpActivity.previewIntent(app, picture.absolutePath)).use { scenario ->
+                rule.waitForIdle()
+                rule.onNode(hasText("Is this real?") and hasClickAction()).performClick()
+                rule.onNode(hasText("Send to Sarah") and hasClickAction()).performClick()
+                settle()
+                rule.onNodeWithText("It didn't send").assertExists()
+                rule.onNodeWithText("The phone may not be connected to the internet. You can try again, or call instead.").assertExists()
+                rule.onNode(hasText("Try again") and hasClickAction()).assertExists()
+                rule.onNode(hasText("Call Sarah") and hasClickAction()).assertExists()
+                rule.onNodeWithText("Sending...").assertDoesNotExist()
+                assertWithMessage("the picture is kept for Try again").that(picture.exists()).isTrue()
+                assertWithMessage("nothing recorded while it didn't send").that(helpRequests()).isEmpty()
+
+                online = true
+                rule.onNode(hasText("Try again") and hasClickAction()).performClick()
+                settle()
+                rule.onNodeWithText("Sent").assertExists()
+                rule.onNodeWithText("Sarah will see your picture and your note.").assertExists()
+                assertThat(uploads).hasSize(2)
+                val sent = helpRequests()
+                assertThat(sent).hasSize(1)
+                assertThat(sent.single().data).containsExactly("path", "families/fam/devices/dev/help/${uploads.last()}.jpg", "note", "Is this real?")
+                assertWithMessage("the picture is deleted once sent").that(picture.exists()).isFalse()
+                scenario.onActivity { assertThat(it.isFinishing).isFalse() }
+            }
+        } finally {
+            app.container.cloud.helpUploadOverride = null
+        }
+    }
+
+    /**
+     * GM-HELP-007: an upload that never answers (Firebase Storage keeps retrying for 10 minutes
+     * by default) must not leave the parent on "Sending...": within CloudSync.HELP_SEND_LIMIT_MS
+     * of the phone's clock the page says it didn't send, and the upload is cancelled.
+     */
+    @Test fun gm_help_007_sendingEndsWhenTheUploadNeverAnswers() {
+        withState(UiChecks.familyState())
+        val picture = pictureInHelpDir("gm-help-007-hang.jpg")
+        var cancelled = false
+        app.container.cloud.helpUploadOverride = { _, _ ->
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        try {
+            ActivityScenario.launch<HelpActivity>(HelpActivity.previewIntent(app, picture.absolutePath)).use {
+                rule.waitForIdle()
+                rule.onNode(hasText("Send to Sarah") and hasClickAction()).performClick()
+                settle()
+                rule.onNodeWithText("Sending...").assertExists()
+                var waited = 0L
+                while (waited < CloudSync.HELP_SEND_LIMIT_MS + 5_000 && rule.onAllNodesWithText("It didn't send").fetchSemanticsNodes().isEmpty()) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    waited += 1_000
+                    settle()
+                }
+                assertWithMessage("\"It didn't send\" after ${waited / 1000} s of a silent upload (limit ${CloudSync.HELP_SEND_LIMIT_MS / 1000} s)")
+                    .that(rule.onAllNodesWithText("It didn't send").fetchSemanticsNodes()).isNotEmpty()
+                rule.onNodeWithText("Sending...").assertDoesNotExist()
+                rule.onNode(hasText("Try again") and hasClickAction()).assertExists()
+                assertWithMessage("the upload was cancelled").that(cancelled).isTrue()
+                assertThat(picture.exists()).isTrue()
+                assertThat(helpRequests()).isEmpty()
+            }
+        } finally {
+            app.container.cloud.helpUploadOverride = null
+        }
     }
 }
 

@@ -3,6 +3,7 @@ package app.guardianmode.cloud
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import app.guardianmode.BuildConfig
 import app.guardianmode.core.DeviceConfig
 import app.guardianmode.core.GuardianEvent
@@ -24,6 +25,7 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +67,9 @@ class CloudSync(
     private val app: FirebaseApp by appDelegate
     private val auth by lazy { FirebaseAuth.getInstance(app) }
     private val db by lazy { FirebaseFirestore.getInstance(app) }
-    private val storage by lazy { FirebaseStorage.getInstance(app) }
+    // Storage retries a failed upload for 10 minutes by default, so an offline "Help me" sat on
+    // "Sending..." that long before saying it didn't send (GM-HELP-007).
+    private val storage by lazy { FirebaseStorage.getInstance(app).apply { maxUploadRetryTimeMillis = HELP_UPLOAD_RETRY_MS } }
     private val functions by lazy { FirebaseFunctions.getInstance(app, REGION) }
 
     private val listeners = mutableListOf<ListenerRegistration>()
@@ -398,14 +402,33 @@ class CloudSync(
         _pendingRequests.value = _pendingRequests.value.filterNot { it.id == request.id }
     }
 
+    /** Stands in for the Storage upload in JVM tests, which have no network (GM-HELP-007). */
+    @VisibleForTesting
+    internal var helpUploadOverride: (suspend (ByteArray, String) -> String?)? = null
+
+    /**
+     * Uploads the "Help me" picture and returns its path, or null if it didn't go. A caller
+     * that stops waiting (HelpActivity gives it [HELP_SEND_LIMIT_MS]) cancels the upload too,
+     * so a picture the parent was told didn't send can't turn up later.
+     */
     suspend fun uploadHelpScreenshot(jpeg: ByteArray, id: String): String? {
+        helpUploadOverride?.let { return it(jpeg, id) }
         val p = store.current.pairing ?: return null
         val path = "families/${p.familyId}/devices/${p.deviceId}/help/$id.jpg"
         return runCatching {
             ensureSignedIn()
-            storage.reference.child(path).putBytes(jpeg).await()
+            val task = storage.reference.child(path).putBytes(jpeg)
+            try {
+                task.await()
+            } catch (e: CancellationException) {
+                task.cancel()
+                throw e
+            }
             path
-        }.onFailure { Log.w(TAG, "Screenshot upload failed", it) }.getOrNull()
+        }.onFailure {
+            if (it is CancellationException) throw it
+            Log.w(TAG, "Screenshot upload failed", it)
+        }.getOrNull()
     }
 
     suspend fun removeHelper(uid: String) {
@@ -449,6 +472,10 @@ class CloudSync(
     companion object {
         private const val TAG = "CloudSync"
         private const val REGION = "us-central1"
+        private const val HELP_UPLOAD_RETRY_MS = 20_000L
+
+        /** How long "Sending..." may show before Help says it didn't send (GM-HELP-007). */
+        const val HELP_SEND_LIMIT_MS = 30_000L
         private val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789".toSet()
 
         fun normalizeCode(raw: String): String =
