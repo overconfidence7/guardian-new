@@ -21,6 +21,7 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 
 ### GM-ROB-005 · Airplane mode and flaky network  `P1`
 **Expect:** in solo mode, nothing changes. In Track B: everything on the phone keeps working offline (cards, lock, screening), events queue (`outbox`) and send later (GM-FAM-041), no error dialogs.
+**In the cloud:** `RobustnessDeviceTest.gm_rob_005_offlinePairedPhoneKeepsProtectingAndQueuesEvents` (API 29, 33, 36): a phone linked to a family with its cloud link started, Wi-Fi and mobile data off (airplane mode itself would stop the emulator's calls too). An unknown caller is silenced, the pause card covers Chase after an unknown call (with "Call Sarah first"), the Locked level covers Settings, the pause card and "I'm fine, continue" wait in the outbox, no Android error dialog shows and Guardian's process is the same one. Sending the queue later is GM-FAM-041 in `family.test.ts`; solo mode never starts the cloud link (`CloudStartupTest.gm_perf_007_...`).
 
 ### GM-ROB-006 · Time zone and clock changes  `P1`
 **Steps:** change the time zone across midnight, change to a zone with a half-hour offset (Asia/Kolkata), turn automatic time off and set the date a year ahead, then back.

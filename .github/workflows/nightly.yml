@@ -52,6 +52,8 @@ jobs:
         working-directory: android
         continue-on-error: true
       - run: mkdir -p qa-results/android && cp android/app/build/test-results/testDebugUnitTest/*.xml qa-results/android/ || true
+      # GM-COPY-003's read-through table, which the report prints.
+      - run: cp android/app/build/reports/copy/read-through-*.md qa-results/android/ || true
       - run: python3 qa/daily/junit_step.py --name gm_base_002_screenshotsMatchBaselines --out qa-results/android --cwd android -- ./gradlew verifyRoborazziDebug --no-daemon
       - run: python3 qa/daily/junit_step.py --name gm_base_003_lintClean --out qa-results/android --cwd android -- ./gradlew lintDebug --no-daemon
       - run: python3 qa/daily/junit_step.py --name gm_base_007_standInAppsBuild --out qa-results/android --cwd qa/antigravity/stub-apps -- ./gradlew assembleDebug --no-daemon

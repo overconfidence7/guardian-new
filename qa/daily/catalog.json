@@ -10,6 +10,7 @@
     "GM-A11Y-008": "Google's Accessibility Scanner is a Play Store app. In the cloud: the same checks as GM-A11Y-002.",
     "GM-RACC-016": "Real AnyDesk needs a Google account on a Play Store image. In the cloud: the stand-in installs under AnyDesk's real package name.",
     "GM-CONS-012": "\"Restricted settings\" for sideloaded apps only shows on Play Store images and real phones. Could move to the cloud with a google_apis_playstore emulator job.",
-    "GM-SCAM-010": "\"Your own scenario\" is exploratory by design. The daily review adds a new scripted scenario as a case whenever it finds a gap."
+    "GM-SCAM-010": "\"Your own scenario\" is exploratory by design. The daily review adds a new scripted scenario as a case whenever it finds a gap.",
+    "GM-FAM-003": "Pointing the emulator's virtual-scene camera at a QR code on its wall needs the emulator window's keyboard and mouse; CI emulators run with no window and no camera. In the cloud: FeatureToggleTest reads a scanned setup link (extractSetupCode), FirstRunTest walks the scan page (GM-INST-008, GM-INST-009), and family.test.ts GM-FAM-002 takes a code from preview to the join."
   }
 }

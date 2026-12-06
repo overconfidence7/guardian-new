@@ -2,6 +2,8 @@ package app.guardianmode.device
 
 import android.app.NotificationManager
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
@@ -95,8 +97,64 @@ class HelpDeviceTest {
         Log.i(TAG, "GM-HELP-004 same dialog both times: ${first == second}")
     }
 
+    /** A picture where ScreenCaptureService leaves one, as if the parent had just taken it. */
+    private fun pictureInHelpDir(): File {
+        helpDir.deleteRecursively()
+        helpDir.mkdirs()
+        return File(helpDir, "gm-help-007.jpg").also { f ->
+            f.outputStream().use { Bitmap.createBitmap(540, 1170, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(230, 240, 236)) }.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+        }
+    }
+
+    private val didntSend = "It didn't send"
+    private val sending = "Sending..."
+
+    /**
+     * GM-HELP-007: in airplane mode (Wi-Fi and data off on Android 10, where the shell can't
+     * switch airplane mode), "Send to Sarah" on the preview says "It didn't send" with the
+     * case's words, "Try again" and "Call Sarah", and says it soon: not after Storage's
+     * 10-minute retry (the time is logged). The picture is kept and nothing is recorded. Back
+     * online, "Try again" tries again and comes back with an answer. This build has no Firebase
+     * to reach (the device job runs no emulators), so the answer is "It didn't send" again;
+     * that the retry sends when the upload works is HelpPhotosRemindersTest.gm_help_007_...
+     */
+    @Test fun gm_help_007_offlineSendSaysItDidntSendSoonAndTryAgainAnswers() {
+        rule.setState(DeviceFixtures.familyState.copy(pairing = Pairing("fam", "dev", "Sarah")))
+        val picture = pictureInHelpDir()
+        rule.setOffline(true, airplane = true)
+        assertWithMessage("the phone is offline (${rule.networkSummary()})").that(rule.waitUntil(20_000) { !rule.hasNetwork() }).isTrue()
+
+        rule.context.startActivity(HelpActivity.previewIntent(rule.context, picture.absolutePath))
+        assertWithMessage("the preview opens").that(rule.waitText("Send this to Sarah?")).isTrue()
+        rule.tapOn(By.text("Send to Sarah"))
+        val tapped = System.currentTimeMillis()
+        val took = rule.timeUntil(By.text(didntSend), SEND_BAR_MS + 15_000, tapped)
+        Log.i(TAG, "GM-HELP-007 offline send: \"$didntSend\" after ${took ?: "never (still ${if (rule.has(sending)) "sending" else "?"})"} ms")
+        assertWithMessage("\"$didntSend\" within ${(SEND_BAR_MS + 15_000) / 1000} s of Send in airplane mode (on screen: ${rule.screenSummary().take(300)})")
+            .that(took).isNotNull()
+        assertWithMessage("time to \"$didntSend\" (ms)").that(took).isAtMost(SEND_BAR_MS)
+        assertThat(rule.seen(By.text("The phone may not be connected to the internet. You can try again, or call instead."))).isTrue()
+        assertThat(rule.seen(By.text("Try again"))).isTrue()
+        assertThat(rule.seen(By.text("Call Sarah"))).isTrue()
+        assertWithMessage("the picture is kept for Try again").that(picture.exists()).isTrue()
+        assertWithMessage("nothing recorded while it didn't send").that(rule.events(EventType.HELP_REQUESTED)).isEmpty()
+
+        rule.setOffline(false)
+        rule.tapOn(By.text("Try again"))
+        val retried = System.currentTimeMillis()
+        // Either answer counts, as long as one comes: "Sending..." must not stay up.
+        val answered = rule.waitUntil(SEND_BAR_MS + 15_000) {
+            rule.has(By.text("Sent")) || (System.currentTimeMillis() - retried > 1_500 && rule.has(By.text(didntSend)) && !rule.has(sending))
+        }
+        Log.i(TAG, "GM-HELP-007 Try again online: ${if (rule.has(By.text("Sent"))) "Sent" else if (rule.has(By.text(didntSend))) didntSend else "no answer"} after ${System.currentTimeMillis() - retried} ms")
+        assertWithMessage("Try again comes back with an answer, not \"$sending\" (on screen: ${rule.screenSummary().take(300)})").that(answered).isTrue()
+        if (rule.has(By.text(didntSend))) assertThat(picture.exists()).isTrue()
+    }
+
     private companion object {
         const val TAG = "HelpDeviceTest"
         const val LATER_MS = 70_000L
+        /** CloudSync.HELP_SEND_LIMIT_MS plus room for the emulator. */
+        const val SEND_BAR_MS = 40_000L
     }
 }

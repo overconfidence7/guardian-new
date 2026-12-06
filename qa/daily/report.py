@@ -215,6 +215,9 @@ def main() -> None:
         for k, v in json.loads(f.read_text(encoding="utf-8")).items():
             measurements[f"{k} ({suite})"] = v
 
+    # GM-COPY-003: the screen-by-screen read-through table CopyReadThroughTest writes.
+    read_throughs = sorted(results_root.rglob("read-through-*.md")) if results_root.exists() else []
+
     failed = [r for r in results if r.status == "failed"]
     # Baseline rows only restate suite-level problems listed below; keep them out of the table.
     new_failures = [r for r in failed if not r.known and r.classname != "Baseline"]
@@ -311,6 +314,10 @@ def main() -> None:
         lines += ["## P0 cases not automated yet", "", *[f"- {c.id} · {c.title}" for c in p0_gaps], ""]
     if measurements:
         lines += ["## Measurements", "", "| What | Value |", "|---|---|", *[f"| {k} | {v} |" for k, v in measurements.items()], ""]
+    for f in read_throughs:
+        lines += ["## Screen-by-screen read-through (GM-COPY-003)", "",
+                  "Every screen the parent sees, read off the screen. Rows that aren't \"fine\" need a rewrite in Nate's voice.", "",
+                  f.read_text(encoding="utf-8").strip(), ""]
     if unknown_ids:
         lines += ["## Test names with case ids that aren't in the catalog", "", ", ".join(unknown_ids), ""]
 

@@ -40,6 +40,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.guardianmode.GuardianApp
+import app.guardianmode.cloud.CloudSync
 import app.guardianmode.core.EventType
 import app.guardianmode.core.FamilyContact
 import app.guardianmode.core.GuardianEvent
@@ -52,6 +53,7 @@ import app.guardianmode.ui.theme.GuardianTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 
@@ -111,7 +113,8 @@ class HelpActivity : ComponentActivity() {
         lifecycleScope.launch {
             val id = UUID.randomUUID().toString()
             val bytes = withContext(Dispatchers.IO) { runCatching { File(path).readBytes() }.getOrNull() }
-            val uploaded = bytes?.let { container.cloud.uploadHelpScreenshot(it, id) }
+            // Never "Sending..." for long: offline, the parent hears it didn't send and can call instead.
+            val uploaded = bytes?.let { withTimeoutOrNull(CloudSync.HELP_SEND_LIMIT_MS) { container.cloud.uploadHelpScreenshot(it, id) } }
             if (uploaded == null) {
                 stage = HelpStage.FAILED
                 return@launch

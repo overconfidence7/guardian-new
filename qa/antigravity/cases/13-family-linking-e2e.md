@@ -19,6 +19,7 @@ Helper wording for every event is in `firebase/functions/src/copy.ts`; the Funct
 ### GM-FAM-003 · Scanning the QR code  `P1` `[B]`
 **Steps:** the Android emulator's back camera can show a picture: save the dashboard's QR code as a PNG and set it in Extended controls > Camera > Virtual scene images (start the emulator with `-camera-back virtualscene`). Then "Scan the code instead" on the phone and point the virtual camera at the wall image.
 **Expect:** the code fills in and the flow continues to "Sarah would like to be your helper." If the virtual scene can't show it, mark BLOCKED and note GM-INST-008 covers the parsing on the real phone.
+**In the cloud:** needs a person (`qa/daily/catalog.json`). The emulator's virtual scene can show the dashboard's QR code on its wall, but the camera only moves with the keyboard and mouse in the emulator window (or the Virtual sensors panel), and CI emulators run with no window and `-camera-back none`, so nothing can point it at the code. In the cloud instead: `FeatureToggleTest` reads a setup link the way a scanned code is read (`extractSetupCode`), `FirstRunTest.gm_inst_008_...` and `gm_inst_009_...` walk the scan page, and `family.test.ts` GM-FAM-002 takes the code from preview ("Sarah") to the join.
 
 ### GM-FAM-004 · Wrong, expired and reused codes  `P0` `[B]`
 **Expect:**
@@ -49,6 +50,7 @@ Spec bar 2. **Steps:** for each, change it on the dashboard, Save, and time unti
 ### GM-FAM-011 · Changes while the phone is offline  `P1` `[B]`
 **Steps:** airplane mode on the emulator, make three changes, wait, turn the network back on.
 **Expect:** the phone catches up to the latest config within 10 s of reconnecting. Nothing is lost or applied out of order.
+**In the cloud:** `firebase/functions/test/emulator/family.test.ts` "GM-FAM-011 three changes made while the phone is offline..." on the Firebase emulator: the phone (a web-SDK client, as CloudSync keeps a live listener on config/current) goes offline (`disableNetwork`), Sarah makes three changes (text size 1.3, 2 columns, text size 1.4) through the rules, and after a wait nothing has reached the phone. Back online, the phone must see text size 1.4 and 2 columns within 10 s, never the first text size after the last, and read both back. The Android app applies whatever its listener gets; the airplane-mode half on the emulator would need Firebase reachable from the device job, which runs none.
 
 ### GM-FAM-012 · The parent's change and the helper's change at once  `P1` `[B]`
 **Steps:** within a few seconds: parent turns off "Long calls" on the phone; Sarah changes text size on the dashboard.
