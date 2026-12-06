@@ -125,12 +125,13 @@ class DeviceRule(
     }
 
     override fun finished(description: Description) {
+        // First: hanging up goes through the emulator console, which needs the network.
+        if (networkOff) runCatching { setOffline(false) }
         runCatching { hangUpEverything() }
         installed.forEach { runCatching { shell("pm uninstall ${it.packageName}") } }
         removed.forEach { runCatching { shell("pm install -r ${it.apkOnDevice}") } }
         runCatching { deleteContacts() }
         originalTimeZone?.let { runCatching { setTimeZone(it) } }
-        if (networkOff) runCatching { setOffline(false) }
         if (grantAll) runCatching { grantEverything() }
         runCatching { wake() }
         repeat(2) { device.pressBack() }

@@ -64,30 +64,25 @@ class RobustnessDeviceTest {
 
     /**
      * GM-ROB-005, Track B with no internet: a phone linked to a family (its cloud link started,
-     * as at app start) with Wi-Fi and mobile data off. Airplane mode itself would also stop the
-     * emulator's calls, which the pause card and screening need. Everything on the phone keeps
-     * working: an unknown caller is silenced, the pause card covers Chase after an unknown call,
-     * the Locked level covers Settings. What the family would hear about waits in the outbox,
-     * no error dialog shows and Guardian doesn't crash. Sending the queue later is GM-FAM-041
-     * (firebase/functions/test/emulator/family.test.ts); solo mode never starts the cloud link
-     * at all (CloudStartupTest.gm_perf_007_...).
+     * as at app start) with Wi-Fi and mobile data off. Calls reach this test through the
+     * emulator console at 10.0.2.2, which the phone's network carries, so the unknown call is
+     * placed just before the network goes; the host check gm_rob_005_offlineUnknownCallSilenced...
+     * places one with the phone already offline. Offline, the pause card still covers Chase,
+     * the Locked level still covers Settings, what the family would hear about waits in the
+     * outbox, no error dialog shows and Guardian doesn't crash. Sending the queue later is
+     * GM-FAM-041 (firebase/functions/test/emulator/family.test.ts); solo mode never starts the
+     * cloud link at all (CloudStartupTest.gm_perf_007_...).
      */
     @Test fun gm_rob_005_offlinePairedPhoneKeepsProtectingAndQueuesEvents() {
         rule.setState(DeviceFixtures.familyState.copy(pairing = Pairing("fam", "dev", "Sarah")))
         val pid = rule.shell("pidof ${rule.pkg}").trim()
+        rule.container.cloud.start()
+        rule.answeredCall(UNKNOWN, talkMillis = 3_000)
         rule.setOffline(true)
         try {
             assertWithMessage("the phone is offline (${rule.networkSummary()})").that(rule.waitUntil(20_000) { !rule.hasNetwork() }).isTrue()
-            rule.container.cloud.start()
 
-            // Screening: an unknown caller still comes in, silenced.
-            assertWithMessage("a call from $UNKNOWN_2 reaches the phone offline").that(rule.ring(UNKNOWN_2)).isTrue()
-            assertWithMessage("the unknown caller is silenced offline").that(rule.ringsAudibly()).isFalse()
-            rule.hangUp(UNKNOWN_2)
-            Thread.sleep(DeviceRule.SETTLE)
-
-            // The pause card after an unknown call.
-            rule.answeredCall(UNKNOWN, talkMillis = 3_000)
+            // The pause card after the unknown call.
             rule.open(StubApp.CHASE)
             assertWithMessage("the pause card covers Chase offline").that(rule.waitFor(rule.pauseCard)).isTrue()
             assertThat(rule.seen(By.text("Call Sarah first"))).isTrue()
