@@ -68,6 +68,18 @@ jobs:
       # fake calls through 10.0.2.2:5554 (support/EmulatorConsole.kt).
       - name: Open the emulator console to tests
         run: printf '' > ~/.emulator_console_auth_token
+      # The emulator runner downloads the emulator package itself and gives up on one bad
+      # download ("Error reading Zip content", API 29 on 2026-12-06, no tests ran). Installing
+      # it here first, with retries, leaves the runner nothing to download.
+      - name: Install the emulator package
+        run: |
+          for i in 1 2 3 4; do
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator --channel=0 > /tmp/sdk.log 2>&1 \
+              && ! grep -q "error occurred" /tmp/sdk.log && exit 0
+            echo "::warning::emulator package install try $i failed: $(tail -3 /tmp/sdk.log | tr '\n' ' ')"
+            rm -rf "$ANDROID_HOME/emulator" ~/.android/cache; sleep $((i * 15))
+          done
+          exit 1
       - name: Run on emulator
         uses: reactivecircus/android-emulator-runner@v2
         # device_checks.py starts the emulator again by this name when it dies on a reboot.
