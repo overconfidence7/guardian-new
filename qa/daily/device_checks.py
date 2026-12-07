@@ -57,7 +57,9 @@ def check(cond: bool, message: str) -> None:
 # ---------------------------------------------------------------- adb helpers
 
 def adb(*args: str, timeout: int = 120, ok: bool = True) -> str:
-    res = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+    # errors="replace": a dumpsys or logcat can carry a stray non-UTF-8 byte (API 36,
+    # 2026-12-07: "can't decode byte 0xc0" failed two checks that only read text from it).
+    res = subprocess.run(["adb", *args], capture_output=True, text=True, errors="replace", timeout=timeout)
     if ok and res.returncode != 0:
         raise RuntimeError(f"adb {' '.join(args)} failed: {res.stderr.strip() or res.stdout.strip()}")
     return res.stdout
@@ -141,7 +143,7 @@ def emulator_binary() -> str:
 def run_quietly(cmd: list[str] | str, timeout: int = 30) -> str:
     """A command's output, or "" when it fails or doesn't finish in time."""
     try:
-        res = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout)
+        res = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, errors="replace", timeout=timeout)
         return res.stdout.strip()
     except (subprocess.TimeoutExpired, OSError):
         return ""
@@ -176,7 +178,7 @@ def host_diagnostics() -> str:
     before a reboot."""
     def run(cmd: str) -> str:
         try:
-            return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=20).stdout.strip()
+            return subprocess.run(cmd, shell=True, capture_output=True, text=True, errors="replace", timeout=20).stdout.strip()
         except subprocess.TimeoutExpired:
             return "timed out"
     kernel_lines = run("sudo -n dmesg 2>/dev/null | wc -l")
@@ -215,7 +217,7 @@ def emulator_answers() -> bool:
     twice) the package service died during a stand-in's `pm install` while `adb shell true`
     still worked, and every later pm command hung or failed with "Broken pipe"."""
     try:
-        res = subprocess.run(["adb", "shell", "pm path android"], capture_output=True, text=True, timeout=30)
+        res = subprocess.run(["adb", "shell", "pm path android"], capture_output=True, text=True, errors="replace", timeout=30)
         return res.returncode == 0 and "package:" in res.stdout
     except subprocess.TimeoutExpired:
         return False
@@ -624,7 +626,7 @@ def manifest_audit(apk: str, **_) -> None:
         None,
     )
     check(analyzer is not None, "apkanalyzer not found")
-    manifest = subprocess.run([analyzer, "manifest", "print", apk], capture_output=True, text=True, check=True).stdout
+    manifest = subprocess.run([analyzer, "manifest", "print", apk], capture_output=True, text=True, errors="replace", check=True).stdout
     root = ET.fromstring(manifest)
     a = "{http://schemas.android.com/apk/res/android}"
     perms = {p.get(f"{a}name") for p in root.iter("uses-permission")}
@@ -1611,7 +1613,7 @@ def download_testing_apk(dest: Path) -> None:
 
 def install(*args: str) -> str:
     """`adb install`, with what it printed on both streams (the failure reason goes to stderr)."""
-    res = subprocess.run(["adb", "install", *args], capture_output=True, text=True, timeout=300)
+    res = subprocess.run(["adb", "install", *args], capture_output=True, text=True, errors="replace", timeout=300)
     return f"{res.stdout.strip()} {res.stderr.strip()}".strip()
 
 
