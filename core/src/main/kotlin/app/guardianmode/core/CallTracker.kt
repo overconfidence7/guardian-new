@@ -55,6 +55,9 @@ class CallTracker(
 
     val activeCall: CallSession? get() = current
 
+    /** The last call state this tracker was told about. */
+    val state: PhoneCallState get() = lastState
+
     fun onScreened(number: String?, unknown: Boolean, at: Long, rejected: Boolean = false) {
         pendingScreen = Screened(number, unknown, at, rejected)
     }
