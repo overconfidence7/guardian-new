@@ -25,9 +25,19 @@ class LockedCoverRetry(
         retries = 0
     }
 
-    /** The locked app to cover again now, if its cover is overdue; null otherwise. */
-    fun due(now: Long, stillBlocked: (Foreground) -> Boolean): Foreground? {
+    /**
+     * The locked app to cover again now, if its cover is overdue; null otherwise.
+     * [guardianInFront] is whether one of Guardian's own screens (a card, the home screen) is
+     * showing: Usage access can store the card's and Home's switches late, so without it a retry
+     * could put a cover back over Guardian's home after the parent left the card (gm_lock_039,
+     * API 36, 2026-12-08).
+     */
+    fun due(now: Long, guardianInFront: Boolean = false, stillBlocked: (Foreground) -> Boolean): Foreground? {
         val app = front ?: return null
+        if (guardianInFront) {
+            front = null
+            return null
+        }
         if (retries >= maxRetries || now - lastAsked < retryAfterMillis) return null
         if (!stillBlocked(app)) {
             front = null

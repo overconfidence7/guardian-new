@@ -10,7 +10,9 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import app.guardianmode.GuardianApp
 import app.guardianmode.core.WatchCadence
@@ -128,7 +130,8 @@ class GuardianService : LifecycleService() {
                     coverRetry.onFront(front, container.lock.blocks(front.packageName, front.className), now)
                     brain.onForeground(front.packageName, label(front.packageName), front.className)
                 } else {
-                    coverRetry.due(now) { container.lock.blocks(it.packageName, it.className) }?.let { app ->
+                    val guardianInFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    coverRetry.due(now, guardianInFront) { container.lock.blocks(it.packageName, it.className) }?.let { app ->
                         Log.w(TAG, "No code screen came up over ${app.packageName}; asking again")
                         brain.onForeground(app.packageName, label(app.packageName), app.className)
                     }

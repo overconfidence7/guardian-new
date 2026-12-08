@@ -42,6 +42,15 @@ class LockedCoverRetryTest {
         assertThat(retry.due(4_000) { true }).isNull()
     }
 
+    @Test fun gm_lock_039_noRetryWhileGuardiansOwnScreenIsUp() {
+        // Usage access hasn't stored the card's or Home's switch yet, but the parent already
+        // left the card for Guardian's home: a retry now would cover the home screen.
+        val retry = LockedCoverRetry()
+        retry.onFront(settings, covered = true, now = 0)
+        assertThat(retry.due(2_000, guardianInFront = true) { true }).isNull()
+        assertThat(retry.due(4_000) { true }).isNull()
+    }
+
     @Test fun gm_lock_031_anAllowedAppIsNeverRetried() {
         val retry = LockedCoverRetry()
         retry.onFront(Foreground("com.android.dialer", ""), covered = false, now = 0)
