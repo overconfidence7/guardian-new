@@ -67,6 +67,19 @@ class GuardianBrain(
         tracker.onCallState(state, now).flatMap { engine.onCall(it, now) }
     }
 
+    /**
+     * Android's own call state, read by the service during a call. A PHONE_STATE broadcast can
+     * go missing (API 33, 2026-12-01 and 12-08: the phone was off-hook while the tracker still
+     * had the call ringing, so the answered call never armed the pause card, gm_call_003). Feeds
+     * the state through only when the tracker missed it, so a broadcast that did arrive isn't
+     * counted twice.
+     */
+    fun reconcileCallState(state: PhoneCallState) = evaluate { now ->
+        if (tracker.state == state) return@evaluate emptyList()
+        callActive = state != PhoneCallState.IDLE
+        tracker.onCallState(state, now).flatMap { engine.onCall(it, now) }
+    }
+
     fun onForeground(packageName: String, label: String, className: String = "") {
         // At the Locked level, an app the family didn't pick gets a code screen instead.
         if (lock.blocks(packageName, className)) {

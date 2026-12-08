@@ -186,7 +186,7 @@ cp -r app/build/outputs/androidTest-results/connected/. "$OUT/instrumented/" 2>/
 # what Gradle saw, restart Android if it needs it, and run the whole suite once more.
 ran_tests() { grep -qE 'TestRunner.*started:' "$OUT/logcat-diag.txt" 2>/dev/null; }
 if [ -z "$stopped" ] && ! ran_tests; then
-  saw="$(grep -E "Can't find service|Broken pipe|Failed to install|device offline|not found|Instrumentation run failed|AndroidTestRunner failed" "$OUT/gradle-instrumented.txt" 2>/dev/null | head -3 | cut -c1-200 | tr '\n' ' ')"
+  saw="$(grep -E "Can't find service|Broken pipe|Failed to install|device offline|not found|Instrumentation run failed|AndroidTestRunner failed|status code 429|Could not resolve" "$OUT/gradle-instrumented.txt" 2>/dev/null | head -3 | cut -c1-200 | tr '\n' ' ')"
   echo "::error title=$(basename "$OUT") instrumented::no instrumented test ran (Gradle exited $rc and said: ${saw:-nothing about it}). Running the suite again"
   status=1
   if healthy || revive; then
@@ -195,9 +195,20 @@ if [ -z "$stopped" ] && ! ran_tests; then
     diag_pid=$!
     adb logcat -v time -b main,system,crash -s "${SYSTEM_TAGS[@]}" >> "$OUT/logcat-system.txt" 2>/dev/null &
     system_pid=$!
-    rest=$((SUITE_LIMIT - ($(date +%s) - suite_start)))
-    [ "$rest" -gt 900 ] || rest=900
-    run_suite instrumented "$rest"
+    # Gradle resolves the test platform's own libraries only when the device task runs, and
+    # Maven Central sometimes answers 429 then (API 36, 2026-12-07: no instrumented test ran
+    # on either try, 10 s apart). While that's the reason, wait longer each time and try again.
+    for wait in 0 60 120 240; do
+      if [ "$wait" -gt 0 ]; then
+        grep -qE "status code 429|Too Many Requests|Could not (resolve|download|GET|HEAD)" "$OUT/gradle-instrumented.txt" 2>/dev/null || break
+        echo "::warning title=$(basename "$OUT") instrumented::Gradle couldn't download its test libraries (Maven Central rate limit); trying again in $wait s"
+        sleep "$wait"
+      fi
+      rest=$((SUITE_LIMIT - ($(date +%s) - suite_start)))
+      [ "$rest" -gt 900 ] || rest=900
+      run_suite instrumented "$rest"
+      ran_tests && break
+    done
     timeout 120 adb logcat -d -v time > "$OUT/logcat-instrumented.txt" 2>/dev/null || true
     kill "$diag_pid" "$system_pid" 2>/dev/null || true
     rm -rf "$OUT/instrumented"; mkdir -p "$OUT/instrumented"

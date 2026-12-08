@@ -7,12 +7,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.PowerManager
+import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import app.guardianmode.GuardianApp
+import app.guardianmode.core.PhoneCallState
 import app.guardianmode.core.WatchCadence
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -128,13 +132,17 @@ class GuardianService : LifecycleService() {
                     coverRetry.onFront(front, container.lock.blocks(front.packageName, front.className), now)
                     brain.onForeground(front.packageName, label(front.packageName), front.className)
                 } else {
-                    coverRetry.due(now) { container.lock.blocks(it.packageName, it.className) }?.let { app ->
+                    val guardianInFront = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    coverRetry.due(now, guardianInFront) { container.lock.blocks(it.packageName, it.className) }?.let { app ->
                         Log.w(TAG, "No code screen came up over ${app.packageName}; asking again")
                         brain.onForeground(app.packageName, label(app.packageName), app.className)
                     }
                 }
             }
-            if (brain.callActive) brain.onTick()
+            if (brain.callActive) {
+                androidCallState()?.let(brain::reconcileCallState)
+                brain.onTick()
+            }
             val pause = WatchCadence.pauseMillis(screenOn, brain.callActive, brain.isArmed(), brain.lockedLevel)
             looks.incrementAndGet()
             lastWait = pause
@@ -143,6 +151,16 @@ class GuardianService : LifecycleService() {
             withTimeoutOrNull(pause) { wake.receive() }
         }
     }
+
+    /** Android's call state, or null if it can't be read (no phone-state permission). */
+    @Suppress("DEPRECATION") // getCallState: the replacement needs a listener; one read per tick is enough here.
+    private fun androidCallState(): PhoneCallState? = runCatching {
+        when (getSystemService(TelephonyManager::class.java).callState) {
+            TelephonyManager.CALL_STATE_RINGING -> PhoneCallState.RINGING
+            TelephonyManager.CALL_STATE_OFFHOOK -> PhoneCallState.OFFHOOK
+            else -> PhoneCallState.IDLE
+        }
+    }.getOrNull()
 
     // What the watch loop has done, for `adb shell dumpsys activity service <this service>`:
     // with the screen off and no call it should be waiting 30 s at a time (GM-SVC-013).

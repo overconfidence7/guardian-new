@@ -200,11 +200,15 @@ def main() -> None:
     suites = defaultdict(list)
     for r in results:
         suites[r.suite].append(r)
-    missing = [s for s in EXPECTED_SUITES if s not in suites]
+    # A device suite holds host checks and instrumented tests; host checks alone mean the
+    # instrumented run never started (API 36, 2026-12-07: reported "All green" with 135 fewer tests).
+    def no_instrumented(s: str) -> bool:
+        return s.startswith("device-") and s in suites and not any(r.classname != "DeviceChecks" for r in suites[s])
+    missing = [s for s in EXPECTED_SUITES if s not in suites or no_instrumented(s)]
 
     # Baseline cases follow from whole suites: green when the suite ran with no new failures.
     for s, cid in EXPECTED_SUITES.items():
-        problem = "no results" if s in missing else (
+        problem = ("no instrumented results" if no_instrumented(s) else "no results") if s in missing else (
             "new failures" if any(r.status == "failed" and not match_known(r, known) for r in suites[s]) else "")
         results.append(Result("report", "Baseline", f"{cid.lower().replace('-', '_')}_{s.replace('-', '_')}",
                               "failed" if problem else "passed", f"{s}: {problem}" if problem else "", [cid]))
@@ -288,7 +292,9 @@ def main() -> None:
             lines.append(f"| `{r.classname.split('.')[-1]}.{r.name}` | {', '.join(r.cases) or '-'} | {r.suite} | {r.message.replace('|', '/')} |")
         lines.append("")
     if missing:
-        lines += ["## Suites with no results", "", *[f"- **{s}**: nothing was reported, usually a build or compile failure. Check the job log." for s in missing], ""]
+        lines += ["## Suites with no results", "", *[
+            f"- **{s}**: no instrumented test reported, only the host checks. Check the job log for why the run didn't start." if no_instrumented(s)
+            else f"- **{s}**: nothing was reported, usually a build or compile failure. Check the job log." for s in missing], ""]
     if known_failing or known_fixed:
         lines += ["## Known bugs", "", "| Bug | What | Failing tests | Owner |", "|---|---|---|---|"]
         for bug_id in sorted(set(known_failing) | set(known_fixed)):

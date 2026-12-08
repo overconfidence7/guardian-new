@@ -22,6 +22,21 @@ class CallTrackerTest {
         assertNull(t.activeCall)
     }
 
+    @Test fun `gm_call_003 an off-hook the tracker missed is caught up from Android's state`() {
+        // GuardianBrain.reconcileCallState feeds Android's state only when it differs from state.
+        val t = CallTracker()
+        t.onScreened("5559998888", unknown = true, at = 1_000)
+        t.onCallState(PhoneCallState.RINGING, 1_500)
+        assertEquals(PhoneCallState.RINGING, t.state)
+        // The OFFHOOK broadcast never came; the service reads OFFHOOK from Android on its next tick.
+        assertTrue(t.state != PhoneCallState.OFFHOOK)
+        val answered = t.onCallState(PhoneCallState.OFFHOOK, 6_000).single()
+        assertIs<CallUpdate.Answered>(answered)
+        assertEquals(PhoneCallState.OFFHOOK, t.state)
+        // A late broadcast of the same state changes nothing.
+        assertTrue(t.onCallState(PhoneCallState.OFFHOOK, 6_500).isEmpty())
+    }
+
     @Test fun `ringing without a screening result is a known contact`() {
         val t = CallTracker()
         val started = t.onCallState(PhoneCallState.RINGING, 0).single()
