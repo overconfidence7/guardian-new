@@ -70,10 +70,14 @@ class LockManager(
         val now = clock()
         var result: UnlockResult = UnlockResult.Wrong
         store.update { s ->
+            // The wait is kept as a time on the phone's clock, so it survives a restart. If the
+            // clock is moved back, that time can be hours away: never wait longer from now than
+            // the wait itself (at most 16 minutes), or the parent is locked out (GM-LOCK-055).
+            val retryAt = minOf(s.lockRetryAt, now + LockCode.waitAfter(s.lockFailures))
             when {
-                s.lockRetryAt > now -> {
-                    result = UnlockResult.Wait(s.lockRetryAt)
-                    s
+                retryAt > now -> {
+                    result = UnlockResult.Wait(retryAt)
+                    if (retryAt == s.lockRetryAt) s else s.copy(lockRetryAt = retryAt)
                 }
                 LockCode.matches(code, s.lockCodeSalt, s.lockCodeHash) -> {
                     result = UnlockResult.Unlocked

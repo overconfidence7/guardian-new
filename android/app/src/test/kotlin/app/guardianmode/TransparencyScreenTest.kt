@@ -37,6 +37,20 @@ import app.guardianmode.ui.transparency.TransparencyActions
 import app.guardianmode.ui.transparency.TransparencyScreen
 import app.guardianmode.ui.transparency.TransparencyUi
 import com.google.common.truth.Truth.assertThat
+import app.guardianmode.cloud.CloudSync
+import app.guardianmode.core.LockPolicy
+import app.guardianmode.core.LockedAction
+import app.guardianmode.protection.Capabilities
+import app.guardianmode.protection.CardLauncher
+import app.guardianmode.protection.GuardianBrain
+import app.guardianmode.protection.InstallWatcher
+import app.guardianmode.protection.LockManager
+import app.guardianmode.protection.Notifications
+import app.guardianmode.protection.ProtectionController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -237,6 +251,48 @@ class TransparencyScreenTest {
         rule.onNodeWithText("Pause everything for 1 hour").assertDoesNotExist()
         rule.onNode(hasText("Turn protection back on") and hasClickAction()).performClick()
         assertThat(calls).containsExactly("pause", "resume").inOrder()
+    }
+
+    /**
+     * Pause, 50 minutes later pause again: the second pause runs an hour from that tap (it
+     * doesn't add to what was left), and protection comes back on its own when it ends. At
+     * Guided and Locked every pause asks for the code ("Pause everything for 1 hour" goes
+     * through withCode(PROTECTION_SETTINGS) in MainActivity); at Simple it doesn't.
+     */
+    @Test fun gm_tran_011_pausingAgainRunsAnHourFromThen() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        Notifications.createChannels(context)
+        val (store, storeScope) = UiChecks.openStore(context, tmp.newFolder("files"))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            store.update { it.copy(onboardingDone = true) }
+            val start = Fixtures.now.toInstant().toEpochMilli()
+            var now = start
+            val capabilities = Capabilities(context)
+            val lock = LockManager(context, store) { now }
+            val brain = GuardianBrain(store, CardLauncher(context, capabilities), capabilities, lock, scope)
+            val protection = ProtectionController(context, store, CloudSync(context, store, scope), capabilities, InstallWatcher(context), brain) { now }
+            val hour = 60 * 60_000L
+
+            protection.pauseFor(hour)
+            assertThat(store.update { it }.pausedUntil).isEqualTo(start + hour)
+
+            now = start + 50 * 60_000L
+            assertThat(store.update { it }.isPaused(now)).isTrue()
+            protection.pauseFor(hour)
+            val again = store.update { it }
+            assertThat(again.pausedUntil).isEqualTo(now + hour)
+            assertThat(again.isPaused(start + hour + 1)).isTrue()
+            assertThat(again.isPaused(now + hour - 1)).isTrue()
+            assertThat(again.isPaused(now + hour)).isFalse()
+
+            assertThat(LockPolicy.needsCode(LockedAction.PROTECTION_SETTINGS, LockLevel.SIMPLE)).isFalse()
+            assertThat(LockPolicy.needsCode(LockedAction.PROTECTION_SETTINGS, LockLevel.GUIDED)).isTrue()
+            assertThat(LockPolicy.needsCode(LockedAction.PROTECTION_SETTINGS, LockLevel.LOCKED)).isTrue()
+        } finally {
+            scope.cancel()
+            UiChecks.close(storeScope)
+        }
     }
 
     @Test fun gm_tran_012_gm_lock_060_gm_lock_062_phoneLockSection() {

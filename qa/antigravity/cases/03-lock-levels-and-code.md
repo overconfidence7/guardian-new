@@ -140,10 +140,12 @@ See suspect S-11. Remove the Home role and deny overlay with adb, open Settings.
 
 ### GM-LOCK-054 · The wait is the same everywhere  `P2`
 **Expect:** a wait started on "Chase is locked" also applies on the All my apps code screen, and vice versa.
+**In the cloud:** `LockCodeTest.gm_lock_054_...` (JVM), both ways round: five wrong codes typed on the "Chase is locked" cover start the 30-second wait, then on the All my apps code screen the right code gets "That's too many tries" and doesn't open until the wait is over; and the same starting on the code screen and finishing on the cover. Both use the one LockManager and its saved wait.
 
 ### GM-LOCK-055 · Clock tricks don't skip the wait  `P2`
 **Steps:** during a 16-minute wait, move the clock back an hour.
 **Expect:** record what happens. If moving the clock back makes the wait longer or permanent, that's a bug (the parent is locked out). If moving it forward skips the wait, note it (Locked covers Settings, so the parent can't change the clock there anyway; check that's true).
+**In the cloud:** `LockCodeTest.gm_lock_055_...` (JVM, a clock the test moves). Moving the clock back an hour a minute into a 16-minute wait used to make it a 75-minute wait (the wait is a time on the phone's clock, so it survives a restart); now a wait is never longer from now than its own length, so it's at most 16 minutes, stays put on the next try, and survives a restart even with the clock a day back. Moving the clock forward does end the wait early; at Locked, Settings (where the clock is set) is covered during the wait, and at Guided "Phone settings" needs the code.
 
 ## Changing things later
 

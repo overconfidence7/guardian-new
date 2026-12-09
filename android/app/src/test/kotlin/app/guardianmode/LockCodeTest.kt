@@ -4,6 +4,10 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.ResolveInfo
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -15,6 +19,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ApplicationProvider
@@ -149,6 +154,122 @@ class LockCodeTest {
         reopen()
         assertThat(store.current.lockRetryAt).isEqualTo(retryAt)
         assertThat(attempt("2580")).isEqualTo(UnlockResult.Wait(retryAt))
+    }
+
+    /** Types [code] into the code box on screen and presses Unlock. */
+    private fun enterOnScreen(code: String) {
+        compose.onNode(hasContentDescription("Lock code") and hasSetTextAction()).performScrollTo().performTextInput(code)
+        compose.onNodeWithText("Unlock").performScrollTo().performClick()
+    }
+
+    private fun waitForText(text: String) =
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+    /**
+     * Five wrong codes on [first], then the right code on [second] while the wait runs: it must
+     * wait too, and open once the wait is over. Both screens use the app's one LockManager.
+     */
+    private fun waitCarriesOver(first: String, second: String) {
+        setUp(LockLevel.LOCKED)
+        var screen by mutableStateOf(first)
+        var unlocked by mutableStateOf("")
+        val card = object : app.guardianmode.ui.cards.CardActions {
+            override fun callFamily(phone: String) = Unit
+            override fun continueAnyway() = Unit
+            override fun goHome() = Unit
+            override fun removeApp() = Unit
+            override fun reminderDone() = Unit
+            override fun snooze() = Unit
+            override fun dismiss() { unlocked = "card" }
+            override suspend fun tryUnlock(code: String) = lock.tryUnlock(code)
+        }
+        compose.setContent {
+            GuardianTheme {
+                key(screen) {
+                    if (screen == "card") {
+                        CardContent(CardRequest(CardKind.LOCKED, "com.chase.sig.android", "Chase"), Fixtures.config, card)
+                    } else {
+                        UnlockScreen(tryUnlock = lock::tryUnlock, onUnlocked = { unlocked = "allApps" }, onBack = {})
+                    }
+                }
+            }
+        }
+        if (first == "card") compose.onNodeWithText("Chase is locked").assertExists() else compose.onNodeWithText("Enter the code").assertExists()
+        repeat(5) { i ->
+            enterOnScreen("1111")
+            compose.waitUntil(5_000) { store.current.lockFailures == i + 1 }
+        }
+        waitForText("That's too many tries")
+        val retryAt = runBlocking { store.update { it } }.lockRetryAt
+        assertThat(retryAt).isEqualTo(now + 30_000)
+
+        screen = second
+        compose.waitForIdle()
+        if (second == "card") compose.onNodeWithText("Chase is locked").assertExists() else compose.onNodeWithText("Enter the code").assertExists()
+        now += 10_000
+        enterOnScreen("2580")
+        waitForText("That's too many tries")
+        assertWithMessage("the right code during the wait, on the other screen").that(unlocked).isEmpty()
+        assertThat(lock.isUnlocked()).isFalse()
+
+        now = retryAt
+        enterOnScreen("2580")
+        compose.waitUntil(5_000) { unlocked == second }
+        compose.waitUntil(5_000) { lock.isUnlocked() }
+    }
+
+    @Test fun gm_lock_054_aWaitStartedOnALockedAppAppliesOnTheAppListCodeScreen() = waitCarriesOver("card", "allApps")
+
+    @Test fun gm_lock_054_aWaitStartedOnTheAppListCodeScreenAppliesOnALockedApp() = waitCarriesOver("allApps", "card")
+
+    /** Ten wrong codes, each earlier wait waited out: the next try waits 16 minutes. Returns when it ends. */
+    private fun startA16MinuteWait(): Long {
+        setUp(LockLevel.LOCKED)
+        repeat(4) { attempt("1111") }
+        repeat(5) { now = (attempt("1111") as UnlockResult.Wait).retryAt }
+        val wait = attempt("1111") as UnlockResult.Wait
+        assertThat(wait.retryAt - now).isEqualTo(16 * 60_000L)
+        return wait.retryAt
+    }
+
+    /** Moving the clock back an hour must not turn a 16-minute wait into 76 minutes or more. */
+    @Test fun gm_lock_055_movingTheClockBackDoesNotLengthenTheWait() {
+        startA16MinuteWait()
+        now += 60_000 // a minute into the wait
+        now -= 60 * 60_000L // the clock goes back an hour
+        val wait = attempt("2580") as UnlockResult.Wait
+        assertWithMessage("minutes left after the clock went back").that((wait.retryAt - now) / 60_000.0).isAtMost(16.0)
+        // It stays that way: the next try doesn't go back to the old time.
+        now += 60_000
+        assertThat(attempt("2580")).isEqualTo(UnlockResult.Wait(wait.retryAt))
+        now = wait.retryAt
+        assertThat(attempt("2580")).isEqualTo(UnlockResult.Unlocked)
+
+        // Back further than any wait, and after a restart, still at most 16 minutes.
+        runBlocking { lock.relock() }.also { settle() }
+        repeat(10) { attempt("1111") }
+        reopen()
+        now -= 24 * 60 * 60_000L
+        val later = attempt("2580") as UnlockResult.Wait
+        assertThat(later.retryAt - now).isAtMost(16 * 60_000L)
+    }
+
+    /**
+     * Moving the clock forward does end the wait early: the wait is counted on the phone's clock so
+     * it survives a restart (GM-LOCK-053). At Locked the clock lives in Settings, which is covered
+     * during the wait, and at Guided "Phone settings" asks for the code.
+     */
+    @Test fun gm_lock_055_movingTheClockForwardEndsTheWaitButSettingsIsCovered() {
+        val retryAt = startA16MinuteWait()
+        assertThat(lock.blocks("com.android.settings")).isTrue()
+        assertThat(lock.blocks("com.android.settings", "com.android.settings.Settings\$DateTimeSettingsActivity")).isTrue()
+        assertThat(lock.needsCode(LockedAction.PHONE_SETTINGS)).isTrue()
+        runBlocking { store.update { it.copy(config = it.config.copy(lock = it.config.lock.copy(level = LockLevel.GUIDED))) } }
+        settle()
+        assertThat(lock.needsCode(LockedAction.PHONE_SETTINGS)).isTrue()
+
+        now = retryAt + 60 * 60_000L
+        assertThat(attempt("2580")).isEqualTo(UnlockResult.Unlocked)
     }
 
     @Test fun gm_lock_003_gm_priv_014_onlyASaltedHashIsSaved() {

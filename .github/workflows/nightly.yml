@@ -57,6 +57,8 @@ jobs:
       - run: python3 qa/daily/junit_step.py --name gm_base_002_screenshotsMatchBaselines --out qa-results/android --cwd android -- ./gradlew verifyRoborazziDebug --no-daemon
       - run: python3 qa/daily/junit_step.py --name gm_base_003_lintClean --out qa-results/android --cwd android -- ./gradlew lintDebug --no-daemon
       - run: python3 qa/daily/junit_step.py --name gm_base_007_standInAppsBuild --out qa-results/android --cwd qa/antigravity/stub-apps -- ./gradlew assembleDebug --no-daemon
+      # GM-BASE-007 also asks for eleven APKs, each with its own package name (read with aapt2).
+      - run: python3 qa/daily/junit_step.py --name gm_base_007_elevenStandInApksWithTheirPackageNames --out qa-results/android -- python3 qa/daily/stand_in_apks.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: results-android, path: qa-results, if-no-files-found: ignore }

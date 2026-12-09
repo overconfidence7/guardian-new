@@ -288,4 +288,25 @@ class HomeScreenTest {
         rule.onNode(hasText("would like to be one of your helpers", substring = true)).assertDoesNotExist()
         rule.onNode(hasText("can help", substring = true) and hasClickAction()).assertDoesNotExist()
     }
+
+    /**
+     * Every screen of Guardian's own is held in portrait, whatever the rotation, from the
+     * merged manifest the build installs. Guardian never changes the phone's rotation setting
+     * (it can't: no WRITE_SETTINGS), so other apps rotate as usual.
+     */
+    @Test fun gm_home_012_everyGuardianScreenIsPortraitOnly() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getPackageInfo(
+            context.packageName, android.content.pm.PackageManager.GET_ACTIVITIES or android.content.pm.PackageManager.GET_PERMISSIONS,
+        )
+        val ours = info.activities.orEmpty().filter { it.name.startsWith("app.guardianmode.") }
+        assertThat(ours.map { it.name.substringAfterLast('.') }).containsAtLeast(
+            "MainActivity", "OnboardingActivity", "GuardianCardActivity", "SharePhotosActivity", "HelpActivity",
+        )
+        val notPortrait = ours.filter { it.screenOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            .map { "${it.name} (${it.screenOrientation})" }
+        assertThat(notPortrait).isEmpty()
+        assertThat(info.requestedPermissions.orEmpty().toList()).doesNotContain(android.Manifest.permission.WRITE_SETTINGS)
+    }
 }

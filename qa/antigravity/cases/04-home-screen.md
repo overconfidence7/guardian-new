@@ -46,6 +46,7 @@ Run the solo default first (no injected state), then with `templates/state-famil
 ### GM-HOME-012 · Portrait only  `P2`
 **Steps:** turn auto-rotate on and rotate the emulator.
 **Expect:** Guardian stays in portrait on every screen. Other apps rotate normally.
+**In the cloud:** `HomeScreenTest.gm_home_012_everyGuardianScreenIsPortraitOnly` (JVM) reads the installed manifest: every Guardian screen (home, setup, cards, sharing pictures, Help) is portrait-only, and Guardian doesn't ask for `WRITE_SETTINGS`, so it can't change the phone's rotation for other apps.
 
 ### GM-HOME-013 · Pending helper card  `P1` `[B]`
 Covered in GM-FAM-020.
