@@ -489,7 +489,9 @@ class FirstRunTest {
 
         tap("Go to my home screen")
         rule.waitUntil(5_000) { store.current.onboardingDone }
-        rule.waitUntil(5_000) { shadowOf(app).peekNextStartedService() != null }
+        // finishSetup reports consent, config and status and reschedules reminders before it starts
+        // the service; on a busy CI runner that took over 5 s once (PR #50, 2026-12-09).
+        rule.waitUntil(15_000) { shadowOf(app).peekNextStartedService() != null }
         assertWithMessage("protection starts once setup is finished").that(startedServices()).contains(service)
         assertThat(store.current.consent.values.all { it }).isTrue()
     }
