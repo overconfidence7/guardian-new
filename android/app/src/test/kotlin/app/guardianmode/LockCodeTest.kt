@@ -131,7 +131,9 @@ class LockCodeTest {
         val field = compose.onNode(hasContentDescription("Lock code") and hasSetTextAction())
         field.performTextInput("1111")
         compose.onNodeWithText("Unlock").performClick()
+        // The saved state can land before the screen shows the answer (nightly 2026-12-09), so wait for both.
         compose.waitUntil(5_000) { store.current.lockRetryAt > 0 }
+        waitForText("That's too many tries")
         compose.onNodeWithText("That's too many tries", substring = true).assertExists()
     }
 
