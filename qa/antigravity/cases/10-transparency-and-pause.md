@@ -39,6 +39,7 @@ Suspect S-06. In solo mode, after triggering a pause card, the section is titled
 ### GM-TRAN-011 · Pausing repeatedly  `P2`
 **Steps:** pause, wait 50 minutes, pause again.
 **Expect:** record whether the second pause extends to an hour from now. Note that a caller could keep it paused forever by asking for a tap every hour; suggest whether helpers should be told after N pauses (Track B: are they told at all? suspect S-04).
+**In the cloud:** `TransparencyScreenTest.gm_tran_011_pausingAgainRunsAnHourFromThen` (JVM, a clock the test moves): pausing again 50 minutes into a pause runs an hour from the second tap (not an hour plus what was left), and protection is back on when it ends. At Guided and Locked every pause asks for the code, at Simple it doesn't. Whether helpers should hear about repeated pauses is a product question for Nate, not a test.
 
 ### GM-TRAN-012 · Phone lock section  `P1`
 **Expect:** the level's description (see GM-LOCK-060) and "Change the lock" (or "Set up a lock" with no code).
