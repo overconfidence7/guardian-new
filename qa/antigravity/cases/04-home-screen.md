@@ -32,6 +32,7 @@ Run the solo default first (no injected state), then with `templates/state-famil
 
 ### GM-HOME-008 · The clock keeps time  `P2`
 **Expect:** the time on screen updates within about 10 s of the minute changing. After changing the time zone, the clock and date follow it.
+**In the cloud:** `HomeDeviceTest.gm_home_008_clockFollowsTheMinuteAndTheTimeZone` (API 29, 33, 36), with Guardian as the real home app: it waits for the next minute to start and the new time is on the home clock within 12 s (the clock reads the time every 10 s). Then the time zone moves to UTC+14 (Kiritimati) and to UTC-11 (Pago Pago), 25 hours apart so the date changes too, and both the clock and the date follow each within 15 s. GM-ROB-006 also checks the clock and the pause end time after a zone change.
 
 ### GM-HOME-009 · Home button behavior  `P1`
 **Steps:** open "What my family can see", then press Home. Open "All my apps", press Home. Open Chase, press Home.
@@ -42,6 +43,7 @@ Run the solo default first (no injected state), then with `templates/state-famil
 
 ### GM-HOME-011 · Recents and the Guardian task  `P2`
 **Expect:** Guardian's home doesn't appear in Recents as a card. The full-screen cards and Help don't pile up in Recents either.
+**In the cloud:** `HomeScreenTest.gm_home_011_homeCardsAndHelpStayOutOfRecents` (JVM) reads the installed manifest: home, the cards, Help and the share page are kept out of Recents, home is single-task, and the cards and Help each have one task of their own (single-instance), so showing them again reuses it instead of piling up. Only setup can show in Recents, while it runs.
 
 ### GM-HOME-012 · Portrait only  `P2`
 **Steps:** turn auto-rotate on and rotate the emulator.

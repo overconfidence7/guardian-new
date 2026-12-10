@@ -14,7 +14,9 @@ import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -142,6 +144,34 @@ class HomeDeviceTest {
         rule.shell("appops set ${rule.pkg} GET_USAGE_STATS allow")
         rule.goHome()
         assertChip("Protected")
+    }
+
+    /**
+     * The home clock ticks every 10 s, so a new minute shows within about 10 s of starting. Then
+     * the time zone moves to UTC+14 and to UTC-11, 25 hours apart, so the date has to change too:
+     * the clock and the date follow each (GM-ROB-006 checks the time alone, and the pause end).
+     */
+    @Test fun gm_home_008_clockFollowsTheMinuteAndTheTimeZone() {
+        val time = DateTimeFormatter.ofPattern("h:mm", Locale.getDefault())
+        val date = DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault())
+        rule.goHome()
+
+        val nextMinute = ZonedDateTime.now().truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
+        rule.waitUntil(70_000) { !ZonedDateTime.now().isBefore(nextMinute) }
+        val tookMs = rule.timeUntil(By.text(nextMinute.format(time)), 12_000)
+        assertWithMessage("${nextMinute.format(time)} on the home clock within 12 s of the minute starting").that(tookMs).isNotNull()
+        Log.i(TAG, "gm_home_008: new minute shown after ${tookMs} ms")
+
+        for (id in listOf("Pacific/Kiritimati", "Pacific/Pago_Pago")) {
+            rule.setTimeZone(id)
+            val zone = ZoneId.of(id)
+            val follows = rule.waitUntil(15_000) {
+                val now = ZonedDateTime.now(zone)
+                listOf(now, now.minusMinutes(1)).any { rule.has(By.text(it.format(time))) && rule.has(By.text(it.format(date))) }
+            }
+            val now = ZonedDateTime.now(zone)
+            assertWithMessage("home shows ${now.format(time)} and ${now.format(date)} in $id").that(follows).isTrue()
+        }
     }
 
     @Test fun gm_home_009_homeButtonAlwaysLandsOnTheMainScreen() {

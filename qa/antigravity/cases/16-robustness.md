@@ -33,6 +33,7 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 
 ### GM-ROB-008 · Dark mode and theme switch while open  `P2`
 **Expect:** switching the system theme while a card is up redraws it correctly; Guardian's own LIGHT/DARK/SYSTEM setting (family state) wins over the system where set.
+**In the cloud:** `ThemeSwitchTest.gm_rob_008_...` (JVM) opens the real card screen with a pause card up, switches the system to dark and back, and recreates the screen as Android does. Each time the same card comes back ("Hold on a minute.", "I'm fine, continue"), and its background is read off the screen: with Guardian's SYSTEM setting it follows the system, with LIGHT or DARK it stays as set whatever the system does.
 
 ### GM-ROB-009 · Multiple users and work profile  `P2`
 **Steps:** create a second user on the emulator (`adb shell pm create-user test`), switch to it.
