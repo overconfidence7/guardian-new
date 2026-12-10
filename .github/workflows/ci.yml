@@ -38,9 +38,22 @@ jobs:
       - name: Build debug APK and test APK
         run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon --stacktrace
         working-directory: android
+      # Robolectric downloads its Android jars from Maven Central at test time, outside
+      # Gradle's cache. Keep them between runs, and retry when Maven refuses the download
+      # (an IOException in MavenArtifactFetcher fails every Robolectric class at once).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/gradle/libs.versions.toml') }}
       - name: Unit and Robolectric tests
-        run: ./gradlew testDebugUnitTest --no-daemon
         working-directory: android
+        run: |
+          for wait in 60 120 240 0; do
+            if ./gradlew testDebugUnitTest --no-daemon 2>&1 | tee /tmp/unit.log; [ "${PIPESTATUS[0]}" = 0 ]; then exit 0; fi
+            if ! grep -q MavenArtifactFetcher /tmp/unit.log || [ "$wait" = 0 ]; then exit 1; fi
+            echo "Robolectric couldn't download its Android jars; trying again in ${wait}s."
+            sleep "$wait"
+          done
       - name: Screenshot check
         working-directory: android
         run: |
