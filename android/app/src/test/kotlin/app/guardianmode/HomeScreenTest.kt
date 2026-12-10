@@ -33,6 +33,7 @@ import app.guardianmode.ui.home.HomeUi
 import app.guardianmode.ui.home.TileUi
 import app.guardianmode.ui.theme.GuardianTheme
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -308,5 +309,28 @@ class HomeScreenTest {
             .map { "${it.name} (${it.screenOrientation})" }
         assertThat(notPortrait).isEmpty()
         assertThat(info.requestedPermissions.orEmpty().toList()).doesNotContain(android.Manifest.permission.WRITE_SETTINGS)
+    }
+
+    /**
+     * Recents: the home screen, the cards, Help and the share page are all kept out of Recents,
+     * and the cards and Help each live in one task of their own (singleInstance), so showing
+     * them again reuses it rather than stacking another. Setup is the only screen that can
+     * show in Recents, while it runs.
+     */
+    @Test fun gm_home_011_homeCardsAndHelpStayOutOfRecents() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_ACTIVITIES)
+        val byName = info.activities.orEmpty().filter { it.name.startsWith("app.guardianmode.") }.associateBy { it.name.substringAfterLast('.') }
+        val excluded = android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS
+        for (name in listOf("MainActivity", "GuardianCardActivity", "HelpActivity", "SharePhotosActivity")) {
+            val activity = checkNotNull(byName[name]) { "$name isn't in the manifest" }
+            assertWithMessage("$name excluded from Recents").that(activity.flags and excluded).isEqualTo(excluded)
+        }
+        assertThat(byName.getValue("MainActivity").launchMode).isEqualTo(android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK)
+        for (name in listOf("GuardianCardActivity", "HelpActivity")) {
+            assertWithMessage("$name launch mode").that(byName.getValue(name).launchMode).isEqualTo(android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE)
+        }
+        assertThat(byName.keys.filter { (byName.getValue(it).flags and excluded) == 0 }).containsExactly("OnboardingActivity")
     }
 }
