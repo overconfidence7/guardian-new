@@ -31,7 +31,7 @@ import org.robolectric.annotation.GraphicsMode
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w360dp-h780dp-xhdpi-notnight")
+@Config(sdk = [35], qualifiers = "w360dp-h780dp-notnight-xhdpi")
 class ThemeSwitchTest {
 
     @get:Rule val rule = createEmptyComposeRule()
