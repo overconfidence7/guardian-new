@@ -63,3 +63,4 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 ### GM-ROB-015 · Dialer and messages apps missing or replaced  `P2`
 **Steps:** disable the stock Messages app (`pm disable-user`), make a third-party SMS app the default, then none.
 **Expect:** the Messages tile opens the default SMS app or falls back; never a crash or a dead tap without explanation.
+**In the cloud:** `MessagesTileTest.gm_rob_015_...` (JVM) taps Messages on the real home screen with only the apps each test registers: a messaging app opens; with none, a texting app that only takes a new text (stock Messages disabled, another default) opens through `smsto:`; with no texting app at all the button used to do nothing, and now says "There's no app on this phone to open Messages." (the same for any home button with nothing to open).

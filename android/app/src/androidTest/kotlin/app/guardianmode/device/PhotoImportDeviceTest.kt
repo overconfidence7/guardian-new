@@ -143,4 +143,42 @@ class PhotoImportDeviceTest {
         assertThat(photos).hasSize(LocalState.MAX_LOCAL_PHOTOS)
         assertThat(savedFiles()).hasSize(LocalState.MAX_LOCAL_PHOTOS)
     }
+
+    /**
+     * GM-PHOTO-010: a picture handed over by another app as a content:// address (here one in
+     * the phone's shared picture store, as Google Photos and the gallery hand over), then the
+     * source goes away, as when Google Photos is cleared or uninstalled and its grant lapses.
+     * Guardian kept its own copy, so the photo card still has the picture.
+     */
+    @Test fun gm_photo_010_pictureStaysWhenTheSourceGoesAway() {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "gm-photo-010-${System.currentTimeMillis()}.jpg")
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        }
+        val source = checkNotNull(resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)) { "couldn't add a picture to the phone's picture store" }
+        try {
+            resolver.openOutputStream(source)!!.use { out ->
+                val bitmap = Bitmap.createBitmap(1200, 900, Bitmap.Config.RGB_565).apply { eraseColor(Color.rgb(40, 120, 200)) }
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                bitmap.recycle()
+            }
+            assertThat(import(source)).isEqualTo(1)
+        } finally {
+            assertWithMessage("the source picture is deleted").that(resolver.delete(source, null, null)).isEqualTo(1)
+        }
+        assertWithMessage("the source is really gone").that(runCatching { resolver.openInputStream(source)!!.close() }.isFailure).isTrue()
+
+        val photo = photos.single()
+        assertWithMessage("saved as Guardian's own file, not the other app's address").that(photo.url).startsWith("file:")
+        val file = fileOf(photo.url)
+        assertThat(file.exists()).isTrue()
+        assertThat(size(file)).isEqualTo(1200 to 900)
+        val pixel = BitmapFactory.decodeFile(file.path).let { it.getPixel(600, 450).also { _ -> it.recycle() } }
+        assertWithMessage("still the same picture").that(Color.blue(pixel)).isGreaterThan(150)
+        // And on the home screen's photo card.
+        rule.goHome()
+        val photoCard = androidx.test.uiautomator.By.desc(java.util.regex.Pattern.compile("(Today|Yesterday)\\..*", java.util.regex.Pattern.DOTALL))
+        assertWithMessage("home screen shows the photo card").that(rule.seen(photoCard, 10_000)).isTrue()
+    }
 }

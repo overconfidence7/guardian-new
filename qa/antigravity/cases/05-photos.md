@@ -48,6 +48,7 @@ Put test images on the emulator first: `adb push <file> /sdcard/Pictures/` then 
 ### GM-PHOTO-010 · Photo source permission runs out  `P2`
 **Steps:** share from Google Photos, then clear Google Photos' data or uninstall it.
 **Expect:** the picture stays on Guardian's card (it was copied, not linked).
+**In the cloud:** `PhotoImportDeviceTest.gm_photo_010_pictureStaysWhenTheSourceGoesAway` (API 29, 33, 36) hands Guardian a `content://` picture from the phone's shared picture store, as Google Photos and the gallery do, then deletes it there, so the address no longer opens (as when Google Photos is cleared or uninstalled). Guardian's copy is its own `file:` in `files/photos`, still the same picture at the same size, and the home screen's photo card still shows it.
 
 ### GM-PHOTO-011 · Photo card wording  `P2`
 **Expect:** a photo added today reads "Today"; with a sender (family photo in Track B), "Today from Sarah". Yesterday: "Yesterday". Older: the weekday name. Note: is a weekday name confusing for a photo from 3 weeks ago? Suggest better if so.

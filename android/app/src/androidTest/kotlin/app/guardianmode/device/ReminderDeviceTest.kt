@@ -169,6 +169,28 @@ class ReminderDeviceTest {
         assertThat(rule.scrollTo(By.text("\"Blood pressure pill\" wasn't marked done."))).isTrue()
     }
 
+    /**
+     * GM-HELP-028: Do Not Disturb at its strictest (total silence). Guardian is the home app, so
+     * the reminder card opens itself rather than through a notification, and it still comes up
+     * on time with its buttons; the notification behind it may be held back by Do Not Disturb.
+     */
+    @Test fun gm_help_028_reminderCardShowsWithDoNotDisturbOn() {
+        val notifications = rule.context.getSystemService(NotificationManager::class.java)
+        try {
+            rule.shell("cmd notification set_dnd on")
+            assertWithMessage("Do Not Disturb is on").that(rule.waitUntil(5_000) {
+                notifications.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            }).isTrue()
+            val at = reminderSoon()
+            assertWithMessage("reminder card with Do Not Disturb on").that(waitForCard(at)).isNotNull()
+            assertThat(rule.seen(title)).isTrue()
+            assertThat(rule.seen(By.text("Done"))).isTrue()
+            Log.i(TAG, "GM-HELP-028: filter=${notifications.currentInterruptionFilter} notification=${reminderNotification() != null}")
+        } finally {
+            rule.shell("cmd notification set_dnd off")
+        }
+    }
+
     private fun reminderNotification() = rule.context.getSystemService(NotificationManager::class.java).activeNotifications
         .firstOrNull { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Blood pressure pill" }
 

@@ -4,6 +4,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -250,17 +251,20 @@ class MainActivity : ComponentActivity() {
 
     private val homeActions = object : HomeActions {
         override fun onTile(tile: TileUi) {
-            when (tile.kind) {
-                TileKind.CALL_CONTACT -> Launch.call(this@MainActivity, tile.phone)
+            val opened = when (tile.kind) {
+                TileKind.CALL_CONTACT -> { Launch.call(this@MainActivity, tile.phone); true }
                 TileKind.PHONE -> Launch.dialer(this@MainActivity)
                 TileKind.MESSAGES -> Launch.messages(this@MainActivity)
                 TileKind.CAMERA -> Launch.camera(this@MainActivity)
                 TileKind.APP -> Launch.app(this@MainActivity, tile.target)
-                TileKind.PHOTOS -> destination = DEST_PHOTOS
-                TileKind.REMINDERS -> destination = DEST_REMINDERS
-                TileKind.ALL_APPS -> onAllApps()
-                TileKind.HELP -> startActivity(Intent(this@MainActivity, HelpActivity::class.java))
+                TileKind.PHOTOS -> { destination = DEST_PHOTOS; true }
+                TileKind.REMINDERS -> { destination = DEST_REMINDERS; true }
+                TileKind.ALL_APPS -> { onAllApps(); true }
+                TileKind.HELP -> { startActivity(Intent(this@MainActivity, HelpActivity::class.java)); true }
             }
+            // A phone with no app for the button (Messages disabled, the camera app removed)
+            // says so instead of doing nothing (GM-ROB-015).
+            if (!opened) Toast.makeText(this@MainActivity, noAppMessage(tile.label), Toast.LENGTH_LONG).show()
         }
 
         override fun onPhoto() { destination = DEST_PHOTOS }
@@ -314,6 +318,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Said when a home button has no app on this phone to open. */
+        fun noAppMessage(label: String) = "There's no app on this phone to open $label."
+
         const val EXTRA_DESTINATION = "destination"
         const val EXTRA_PAUSE_HOUR = "pauseHour"
         const val DEST_HOME = "home"
