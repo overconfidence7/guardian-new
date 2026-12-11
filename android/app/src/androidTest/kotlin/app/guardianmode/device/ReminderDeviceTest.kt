@@ -169,6 +169,43 @@ class ReminderDeviceTest {
         assertThat(rule.scrollTo(By.text("\"Blood pressure pill\" wasn't marked done."))).isTrue()
     }
 
+    /**
+     * GM-HELP-028: Do Not Disturb at its strictest (total silence). Guardian is the home app, so
+     * the reminder card opens itself rather than through a notification, and it still comes up
+     * on time with its buttons; the notification behind it may be held back by Do Not Disturb.
+     */
+    @Test fun gm_help_028_reminderCardShowsWithDoNotDisturbOn() {
+        val notifications = rule.context.getSystemService(NotificationManager::class.java)
+        val dndOn = { notifications.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }
+        try {
+            val said = rule.shell("cmd notification set_dnd on")
+            // API 29's shell has no set_dnd: let Guardian change Do Not Disturb itself, as an app
+            // the parent gave Do Not Disturb access would, and set total silence.
+            if (!rule.waitUntil(3_000, dndOn)) {
+                Log.i(TAG, "GM-HELP-028: set_dnd said '${said.trim()}'; using Do Not Disturb access instead")
+                rule.shell("cmd notification allow_dnd ${rule.pkg}")
+                rule.waitUntil(5_000) { notifications.isNotificationPolicyAccessGranted }
+                runCatching { notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE) }
+                    .onFailure { Log.i(TAG, "GM-HELP-028: setInterruptionFilter refused: $it") }
+                // Last resort: the setting Do Not Disturb keeps its mode in (2 = total silence).
+                if (!rule.waitUntil(3_000, dndOn)) rule.shell("settings put global zen_mode 2")
+            }
+            assertWithMessage("Do Not Disturb is on").that(rule.waitUntil(5_000, dndOn)).isTrue()
+            val at = reminderSoon()
+            assertWithMessage("reminder card with Do Not Disturb on").that(waitForCard(at)).isNotNull()
+            assertThat(rule.seen(title)).isTrue()
+            assertThat(rule.seen(By.text("Done"))).isTrue()
+            Log.i(TAG, "GM-HELP-028: filter=${notifications.currentInterruptionFilter} notification=${reminderNotification() != null}")
+        } finally {
+            rule.shell("cmd notification set_dnd off")
+            rule.shell("settings put global zen_mode 0")
+            if (notifications.isNotificationPolicyAccessGranted) {
+                runCatching { notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL) }
+                rule.shell("cmd notification disallow_dnd ${rule.pkg}")
+            }
+        }
+    }
+
     private fun reminderNotification() = rule.context.getSystemService(NotificationManager::class.java).activeNotifications
         .firstOrNull { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Blood pressure pill" }
 

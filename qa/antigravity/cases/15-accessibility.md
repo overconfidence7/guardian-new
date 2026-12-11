@@ -28,6 +28,7 @@ Screens to cover: role choice, welcome, code entry, each consent page, lock leve
 ### GM-A11Y-006 · Switch Access and keyboard  `P2`
 **Steps:** turn on Switch Access or attach a keyboard (`adb shell input keyevent TAB`/`DPAD`).
 **Expect:** focus order is sensible top to bottom on home and cards; the focused item is visible.
+**In the cloud:** `KeyboardFocusTest.gm_a11y_006_...` (JVM) moves focus as a keyboard's Tab does, in keyboard input mode, through the home screen (shield chip, then Phone, Messages, Camera, Photos, Reminders, Help, All my apps) and a pause card ("Call Sarah first", "I'm fine, continue", "Go to my home screen"), checking that order and that the focused item is on the screen each time. Switch Access itself, and a TalkBack walk-through, still need a person (GM-A11Y-002).
 
 ### GM-A11Y-007 · Color is never the only signal  `P2`
 **Expect:** the shield chip says "Protected" / "Check me" / "Paused" in words, not just color; checklist items have icons and "Done" / "Not yet" labels.

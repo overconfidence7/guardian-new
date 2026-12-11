@@ -98,6 +98,11 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                // A failing test's whole message in the CI log, not just its class and line.
+                it.testLogging {
+                    events("failed")
+                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                }
                 // @Category(KnownBug::class) tests describe behavior the app doesn't have yet.
                 // Pull-request CI leaves them out; the daily run passes -PincludeKnownBugs=true.
                 if (!providers.gradleProperty("includeKnownBugs").isPresent) {

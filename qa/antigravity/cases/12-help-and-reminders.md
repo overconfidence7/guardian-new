@@ -71,3 +71,4 @@ Suspect S-16. **Steps:** lock the screen, let a reminder fire.
 
 ### GM-HELP-028 · Do Not Disturb  `P2`
 **Expect:** record whether the reminder card appears with DND on. A medicine reminder hidden by DND is worth a line in the report.
+**In the cloud:** `ReminderDeviceTest.gm_help_028_reminderCardShowsWithDoNotDisturbOn` (API 29, 33, 36) turns Do Not Disturb on at its strictest, total silence (`cmd notification set_dnd on`; API 29 has no such command, so there through Do Not Disturb access or the `zen_mode` setting) and the real reminder alarm still brings the card up on time with its title and buttons: Guardian is the home app, so it opens the card itself rather than through a notification. Whether the notification behind it was held back goes to the log.
