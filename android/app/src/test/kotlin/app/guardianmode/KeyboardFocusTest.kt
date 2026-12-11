@@ -84,9 +84,12 @@ class KeyboardFocusTest {
         }
         rule.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         val visited = mutableListOf<String>()
-        repeat(max) {
-            rule.runOnIdle { focus.moveFocus(FocusDirection.Next) }
-            rule.waitForIdle()
+        // Switching to keyboard mode can already focus the first button; that one counts first.
+        repeat(max) { move ->
+            if (move > 0 || rule.onAllNodes(isFocused()).fetchSemanticsNodes().isEmpty()) {
+                rule.runOnIdle { focus.moveFocus(FocusDirection.Next) }
+                rule.waitForIdle()
+            }
             val focused = rule.onAllNodes(isFocused()).fetchSemanticsNodes()
             if (focused.isEmpty()) return@repeat
             val node = focused.first()
