@@ -1,15 +1,19 @@
 package app.guardianmode
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.guardianmode.ui.cards.CardActions
 import app.guardianmode.ui.cards.CardContent
@@ -29,9 +33,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * qa/antigravity/cases/15-accessibility.md GM-A11Y-006: a keyboard (or Switch Access, which
- * moves focus the same way) on the home screen and a pause card. Tab goes through every
- * button top to bottom, and the focused one is always on the screen.
+ * qa/antigravity/cases/15-accessibility.md GM-A11Y-006: a keyboard on the home screen and a
+ * pause card. Tab goes through every button top to bottom, and the focused one is always on
+ * the screen.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -64,12 +68,24 @@ class KeyboardFocusTest {
             ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
             ?: "node ${node.id}"
 
-    /** Presses Tab until focus comes back round (or [max] presses); returns what was focused, in order. */
+    /**
+     * Moves focus as Tab does (FocusDirection.Next, with the phone in keyboard input mode, where
+     * buttons take focus) until it comes back round or [max] moves; returns what was focused, in
+     * order. Robolectric's window never has input focus, so a Tab key event goes nowhere here.
+     */
+    @OptIn(ExperimentalComposeUiApi::class)
     private fun tabThrough(content: @Composable () -> Unit, max: Int = 30): List<String> {
-        rule.setContent { GuardianTheme { content() } }
+        lateinit var focus: FocusManager
+        lateinit var input: InputModeManager
+        rule.setContent {
+            focus = LocalFocusManager.current
+            input = LocalInputModeManager.current
+            GuardianTheme { content() }
+        }
+        rule.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         val visited = mutableListOf<String>()
         repeat(max) {
-            rule.onRoot().performKeyInput { pressKey(Key.Tab) }
+            rule.runOnIdle { focus.moveFocus(FocusDirection.Next) }
             rule.waitForIdle()
             val focused = rule.onAllNodes(isFocused()).fetchSemanticsNodes()
             if (focused.isEmpty()) return@repeat
