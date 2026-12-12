@@ -2344,6 +2344,42 @@ def offline_pairing(apk: str, **_) -> None:
     sh("input keyevent KEYCODE_HOME")
 
 
+def first_run_process_death(apk: str, **_) -> None:
+    """GM-INST-010: Android ends Guardian's process while the parent is away from the setup code
+    page. A plain install walked to "Enter your setup code", a few letters typed, Home, the
+    process killed (kill -9, as Android does for memory), then Guardian opened again: no crash,
+    a sensible first-run screen (that page, Welcome or the role choice), setup not marked done.
+    Where it came back to goes to the measurements."""
+    sh(f"pm uninstall {PKG}")
+    adb("install", "-r", apk, timeout=300)
+    wake()
+    sh("logcat -b crash -c")
+    open_app(PKG)
+    check(wait_text("How will this phone be used?", 20), f"Guardian didn't open on the role choice ({top_activity()})")
+    check(tap_until("Make this phone simpler", "Make your phone easier to use.", "How will this phone be used?"), f"Welcome didn't follow: {screen_words(PKG)}")
+    check(tap_until("Set up with my family", "Enter your setup code", "Make your phone easier to use."), f"the code page didn't follow: {screen_words(PKG)}")
+    field = find_desc("Setup code")
+    if field is not None:
+        sh(f"input tap {(field[0] + field[2]) // 2} {(field[1] + field[3]) // 2}")
+        sh("input text ABC")
+        time.sleep(1)
+    sh("input keyevent KEYCODE_HOME")
+    check(wait_for(lambda: not top_activity().startswith(PKG + "/"), 10) is not None, f"Home stayed in Guardian ({top_activity()})")
+    kill_guardian()
+    open_app(PKG)
+    sensible = ["Enter your setup code", "Make your phone easier to use.", "How will this phone be used?"]
+    shown = wait_for(lambda: any(find_text(t) for t in sensible), 20, interval=1)
+    back = next((t for t in sensible if find_text(t)), "") if shown is not None else ""
+    words = screen_words(PKG)
+    measurements["GM-INST-010 after the process died on the setup code page"] = f"{back or 'nothing sensible'}: {words[:200]}"
+    note("gm_inst_010", measurements["GM-INST-010 after the process died on the setup code page"])
+    crashes = guardian_crashes()
+    check(not crashes, f"Guardian crashed coming back: {crashes}")
+    check(back != "", f"came back to none of {sensible} ({top_activity()}: {words[:200]})")
+    check(read_state().get("onboardingDone") is not True, "setup is marked done though it was never finished")
+    sh("input keyevent KEYCODE_HOME")
+
+
 def set_radios(on: bool) -> None:
     """Wi-Fi and mobile data on or off. Unlike airplane mode, the emulator's modem keeps taking
     calls (adb emu gsm, from the host, not through the phone's network)."""
@@ -2572,6 +2608,7 @@ CHECKS = [
     ("gm_svc_006_survivesReboot", survives_reboot, True),
     ("gm_pause_043_gm_svc_006_pauseCardAfterReboot", pause_card_after_reboot, True),
     ("gm_fam_006_offlinePairingSaysSo", offline_pairing, True),
+    ("gm_inst_010_processDeathOnTheSetupCodePage", first_run_process_death, True),
     ("gm_rob_005_offlineUnknownCallSilencedAndPauseCard", offline_calls, True),
     ("gm_svc_010_pauseCardWithMemoryShort", low_memory, True),
     ("gm_rob_001_processDeathOnEveryScreen", process_death_everywhere, True),

@@ -56,3 +56,4 @@ Put test images on the emulator first: `adb push <file> /sdcard/Pictures/` then 
 ### GM-PHOTO-012 · Share target is visible at Locked  `P2`
 **Steps:** at Locked, from the Camera tile take a picture, then share it from the camera's preview.
 **Expect:** the share sheet works and "Add to photo card" works. Record whether opening the camera's gallery leads to an app that's covered (Google Photos, if not on the allowed list).
+**In the cloud:** `PhotoDeviceTest.gm_photo_012_shareWorksAtLocked` (on the emulators): at Locked, a picture shared from an allowed app (the Notes stand-in, since the emulator's camera can't take a real picture) reaches "Added to your photo card" with no lock page over it, one photo is saved, and "Back to the other app" goes back to it, not to a lock page. Whether the camera is on the Locked level's allowed list and whether Google Photos is covered there go to the test's log; the camera, when there is one, must be allowed.
