@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
+import app.guardianmode.core.LockLevel
 import app.guardianmode.support.DeviceRule
 import app.guardianmode.support.StubApp
 import com.google.common.truth.Truth.assertThat
@@ -155,6 +156,34 @@ class PhotoDeviceTest {
             assertWithMessage("${p.url} is in Guardian's files").that(file.canonicalPath).startsWith(rule.context.filesDir.canonicalPath)
             assertWithMessage("${p.url} exists").that(file.length()).isGreaterThan(0L)
         }
+    }
+
+    /**
+     * GM-PHOTO-012: at Locked, a picture shared from an app the parent may use (Notes here, in
+     * the family's list, standing in for the camera app, which Locked always allows) reaches
+     * "Add to photo card" with no code screen in the way, and "Back to the other app" goes back
+     * to it uncovered. Whether the phone's gallery (Google Photos) would be covered goes to the log.
+     */
+    @Test fun gm_photo_012_shareWorksAtLocked() {
+        rule.requireStub(StubApp.NOTES)
+        rule.setLock(LockLevel.LOCKED)
+        rule.updateState { it.copy(config = it.config.copy(allowedApps = it.config.allowedApps + StubApp.NOTES.packageName)) }
+
+        share(picture("gm-photo-012", Color.rgb(60, 160, 90)), StubApp.NOTES)
+        assertThat(rule.waitText("Added to your photo card", 30_000)).isTrue()
+        assertWithMessage("no code screen over the share page").that(rule.has(By.textContains("is locked"))).isFalse()
+        assertThat(rule.topPackage()).isEqualTo(rule.pkg)
+        assertThat(rule.waitUntil { rule.state.localPhotos.size == 1 }).isTrue()
+
+        rule.tap("Back to the other app")
+        assertWithMessage("back to Notes").that(rule.waitForPackage(StubApp.NOTES.packageName)).isTrue()
+        assertWithMessage("Notes isn't covered").that(rule.staysAway(By.text("Notes is locked"))).isTrue()
+
+        val lock = rule.container.lock
+        val camera = rule.context.packageManager.resolveActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA), 0)?.activityInfo?.packageName
+        Log.i(TAG, "GM-PHOTO-012 at Locked: camera app $camera allowed=${camera?.let { it in lock.allowedPackages() }}; " +
+            "Google Photos covered=${lock.blocks("com.google.android.apps.photos")}")
+        assertWithMessage("the camera app is allowed at Locked").that(camera == null || camera in lock.allowedPackages()).isTrue()
     }
 
     /**
