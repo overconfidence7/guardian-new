@@ -42,6 +42,7 @@ Start each case from a fresh install (`adb shell pm clear app.guardianmode.debug
 ### GM-INST-010 · Process death during first run  `P2` `[AVD]`
 **Steps:** at the Code screen, `adb shell am kill app.guardianmode.debug` after pressing Home (the app must be in the background), then reopen.
 **Expect:** no crash. Lands on a sensible screen (the role choice is fine). Record where.
+**In the cloud:** `device_checks.py` `gm_inst_010_processDeathOnTheSetupCodePage` (API 29 and 36): a plain install, setup taken to "Enter your setup code" (role choice, "Make this phone simpler", "Set up with my family") with "ABC" half typed, then Home and Guardian's process killed with `kill -9` as root. Opening Guardian again comes back without a crash (crash log) on the setup code page, setup's first page or the role choice (which one goes to the measurements), with setup still not done.
 
 ### GM-INST-011 · Before setup is finished, Guardian isn't the home app  `P1` `[AVD]`
 **Steps:** fresh install, open, stop at the Welcome screen, press the Home button.

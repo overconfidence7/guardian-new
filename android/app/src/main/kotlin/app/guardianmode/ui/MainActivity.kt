@@ -68,8 +68,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         destination = intent.getStringExtra(EXTRA_DESTINATION) ?: DEST_HOME
+        // Android rebuilt this screen after taking it away (low memory, "Don't keep activities"),
+        // say while the parent was in Settings turning a permission back on: come back to the
+        // page they were on. Pages behind the code start again from home (GM-ROB-002).
+        savedInstanceState?.getString(STATE_DESTINATION)?.takeIf { it in RESTORABLE }?.let { destination = it }
         setContent { Content() }
         handlePauseRequest(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_DESTINATION, if (destination == DEST_UNLOCK) unlockReturn else destination)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -323,6 +332,9 @@ class MainActivity : ComponentActivity() {
 
         const val EXTRA_DESTINATION = "destination"
         const val EXTRA_PAUSE_HOUR = "pauseHour"
+        private const val STATE_DESTINATION = "destination"
+        /** Pages that need no code, so they can come back as they were after Android rebuilds the screen. */
+        private val RESTORABLE = setOf("home", "photos", "reminders", "transparency")
         const val DEST_HOME = "home"
         const val DEST_APPS = "apps"
         const val DEST_PHOTOS = "photos"

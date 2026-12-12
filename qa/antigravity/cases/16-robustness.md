@@ -10,6 +10,7 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 ### GM-ROB-002 · Don't keep activities  `P2`
 **Steps:** Developer options > "Don't keep activities" on. Repeat setup and a pause card flow.
 **Expect:** works. Note any screen that loses what was typed or chosen.
+**In the cloud:** `RecreateTest.gm_rob_002_...` (JVM) opens the real home screen, goes to "What my family can see" and to the family photos, and rebuilds the screen as Android does after taking it away. The page used to fall back to the home screen (the page was never saved), so a parent coming back from Settings lost their place; now pages that need no code come back as they were, and pages behind the code start again from home. Setup's pages coming back after a rebuild are `FirstRunTest`'s recreate tests, and the pause card's is `ThemeSwitchTest.gm_rob_008_...`.
 
 ### GM-ROB-003 · Corrupt saved state  `P1`
 **Steps:** force-stop, write `{"config": 5}` into `guardian_state.json`, relaunch. Then an empty file. Then valid JSON with an unknown field and a future `schemaVersion: 2`.
