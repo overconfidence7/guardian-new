@@ -1047,9 +1047,11 @@ class DeviceRule(
 
     fun openTransparency() {
         // A heads-up notification can sit over the chip for a few seconds, so try again once it's gone.
+        // The chip is tapped by its place on screen, found again if home redraws between finding
+        // and tapping it (a bare StaleObjectException ended gm_scam_005 on API 33, 2026-12-13).
         repeat(3) { attempt ->
             goHome()
-            find(shieldChip).click()
+            tapOn(shieldChip)
             if (waitText("What my family can see", if (attempt < 2) 5_000 else TIMEOUT)) return
             Log.w(TAG, "transparency screen didn't open (try ${attempt + 1}); top=${topPackage()}")
         }
