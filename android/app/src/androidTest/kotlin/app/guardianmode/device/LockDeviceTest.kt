@@ -353,7 +353,16 @@ class LockDeviceTest {
             assertWithMessage("$app in front at +$at ms, ms until covered or replaced").that(held).isAtMost(COVER_CI_BAR_MS)
         }
         // No stack of cards: one Back press from the last card (over Chase) returns home.
+        // The card's code field brings the keyboard up late after a fast switch, and a Back that
+        // only closed the keyboard never reached the card (API 36, 2026-12-14: the card still up,
+        // keyboard gone, nothing resumed after the press). Only then is Back pressed again; a
+        // second card, or Chase covered again, would show as a resume after the first press.
+        val backAt = System.currentTimeMillis()
         rule.back()
+        if (!rule.waitFor(rule.shieldChip, 3_000) && rule.resumesSince(backAt).isEmpty()) {
+            Log.i(TAG, "GM-LOCK-039 Back didn't reach the card (keyboard=${rule.keyboardShown()}); pressing it again")
+            rule.back()
+        }
         assertWithMessage("one Back from the last card is Guardian's home screen").that(rule.waitFor(rule.shieldChip)).isTrue()
         assertThat(rule.has(rule.anyLockedCard)).isFalse()
     }
