@@ -43,10 +43,32 @@ object EmulatorConsole {
     /** Ends every call the modem knows about. */
     fun hangUpAll() = activeNumbers().forEach { runCatching { hangUp(it) } }
 
+    /**
+     * Sends [command]. Connecting can time out now and then while the emulator is busy
+     * (gm_call_014 on API 33, 2026-12-14: "failed to connect to /10.0.2.2 (port 5554) after
+     * 3000ms"). Nothing was sent then, so connecting is tried again; a command that reached
+     * the console is never repeated.
+     */
     @Synchronized
     fun send(command: String): String {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(HOST, PORT), 3_000)
+        var tries = 0
+        while (true) {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(HOST, PORT), 5_000)
+            } catch (e: java.io.IOException) {
+                socket.close()
+                if (++tries >= 4) throw e
+                android.util.Log.w("EmulatorConsole", "console didn't answer (try $tries): $e")
+                Thread.sleep(1_000L * tries)
+                continue
+            }
+            return talk(socket, command)
+        }
+    }
+
+    private fun talk(connected: Socket, command: String): String {
+        connected.use { socket ->
             socket.soTimeout = 5_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val writer = PrintWriter(socket.getOutputStream(), true)
