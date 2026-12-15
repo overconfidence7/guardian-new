@@ -1049,9 +1049,18 @@ class DeviceRule(
         // A heads-up notification can sit over the chip for a few seconds, so try again once it's gone.
         // The chip is tapped by its place on screen, found again if home redraws between finding
         // and tapping it (a bare StaleObjectException ended gm_scam_005 on API 33, 2026-12-13).
+        // During a call home redraws so often that every node read can come back stale for
+        // seconds while the chip stays on screen (gm_scam_005 on API 33, 2026-12-15: "went away
+        // while it was being tapped" with "Protected. What my family can see." on screen). Then
+        // the older UiObject API, which looks the chip up again at the moment of the tap, taps it.
         repeat(3) { attempt ->
             goHome()
-            tapOn(shieldChip)
+            try {
+                tapOn(shieldChip)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "shield chip kept going stale; tapping it by lookup at tap time: ${e.message?.take(200)}")
+                device.findObject(androidx.test.uiautomator.UiSelector().descriptionContains("What my family can see.")).click()
+            }
             if (waitText("What my family can see", if (attempt < 2) 5_000 else TIMEOUT)) return
             Log.w(TAG, "transparency screen didn't open (try ${attempt + 1}); top=${topPackage()}")
         }

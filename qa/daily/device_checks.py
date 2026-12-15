@@ -258,9 +258,9 @@ def app_stopped() -> bool:
     return "stopped=true" in sh(f"dumpsys package {PKG}")
 
 
-def keyguard_showing() -> bool:
+def keyguard_showing(timeout: int = 60) -> bool:
     """True while the lock screen is up, as the window policy (API 29) or the keyguard controller (API 30+) reports it."""
-    out = sh("dumpsys window policy") + sh("dumpsys activity activities")
+    out = sh("dumpsys window policy", timeout=timeout) + sh("dumpsys activity activities", timeout=timeout)
     return bool(re.search(r"(mKeyguardShowing|isKeyguardShowing|mShowingLockscreen)=true|KeyguardServiceDelegate\s+showing=true", out))
 
 
@@ -281,8 +281,14 @@ def wake() -> None:
         tap("wm dismiss-keyguard")
         tap("input keyevent 82")
         time.sleep(1)
-        if not keyguard_showing():
-            return
+        # `dumpsys window policy` can hang the same way right after the screen comes back on
+        # (GM-PERF-011 on API 29, 12-15: timed out after 60 s). A hung look counts as "still
+        # showing", so the loop asks again.
+        try:
+            if not keyguard_showing(timeout=20):
+                return
+        except subprocess.TimeoutExpired:
+            print("  wake: reading the lock screen state didn't return in 20 s; trying again")
     print("  wake: the lock screen is still showing after 10 tries")
 
 
