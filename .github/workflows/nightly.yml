@@ -134,7 +134,10 @@ jobs:
       - run: npm ci
         working-directory: web
       # Recorded as a step so a browser that can't install shows up in the report by name.
-      - run: python3 qa/daily/junit_step.py --name web_e2e_browserInstall --out qa-results/web-e2e --cwd web -- npx playwright install --with-deps chromium
+      # --with-deps runs apt-get update, which fails outright when any of the runner image's own
+      # apt sources does (packages.microsoft.com answered 403 on 2026-12-16). The ubuntu-24.04
+      # image already carries Chromium's system libraries, so then the browser alone is installed.
+      - run: python3 qa/daily/junit_step.py --name web_e2e_browserInstall --out qa-results/web-e2e --cwd web -- bash -c 'npx playwright install --with-deps chromium || { echo "Installing the system libraries failed; installing the browser alone."; npx playwright install chromium; }'
       - name: Playwright against the emulator suite
         working-directory: firebase
         continue-on-error: true
