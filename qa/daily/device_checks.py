@@ -1810,6 +1810,15 @@ def screen_off_idle(apk: str, **_) -> None:
           f"dumpsys says nothing about Guardian's watch loop: {' '.join(sh(f'dumpsys activity service {SERVICE}').split())[-400:]}")
     hz_out = sh("getconf CLK_TCK").strip()
     hz = int(hz_out) if hz_out.isdigit() else 100
+    # With the screen off the API 29 emulator can suspend its CPU, and then every adb shell
+    # command hangs until it wakes, for ten minutes at a time (GM-PERF-011 on 12-03, 12-11, 12-15
+    # and 12-17: KEYCODE_WAKEUP, dismiss-keyguard and dumpsys all timing out). A kernel wake lock,
+    # held only for the sample, keeps the CPU running as a phone's would while an app is busy;
+    # it changes nothing about Guardian's own CPU time or its loop, which is what's measured.
+    adb("root", ok=False)
+    adb("wait-for-device", timeout=60)
+    held = sh("echo guardian_checks > /sys/power/wake_lock && echo held").strip() == "held"
+    print(f"  kernel wake lock for the screen-off sample: {'held' if held else 'not available'}")
     sh("input keyevent KEYCODE_SLEEP")
     try:
         check(wait_for(lambda: "mWakefulness=Awake" not in sh("dumpsys power"), 10) is not None, "the screen didn't go off")
@@ -1837,6 +1846,10 @@ def screen_off_idle(apk: str, **_) -> None:
         check(looks_off <= 3, f"the watch loop looked {looks_off} times in {window} s with the screen off and no call (30 s waits allow 3)")
     finally:
         wake()
+        if held:
+            sh("echo guardian_checks > /sys/power/wake_unlock")
+        adb("unroot", ok=False)
+        adb("wait-for-device", timeout=60)
     time.sleep(5)
     on_before = loop_stats()
     time.sleep(30)
