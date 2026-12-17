@@ -194,6 +194,33 @@ class AccessibilityTest {
         assertThat(problems).isEmpty()
     }
 
+    /**
+     * GM-ROB-014 (qa/antigravity/cases/16-robustness.md): every screen on a tablet and an open
+     * foldable. The manifest asks for portrait, but Android 16 ignores that on large screens
+     * (smallest width 600 dp and up) for apps that target it, so these sizes really happen, in
+     * landscape too. Nothing may be cut off, reach past the sides, or shrink below 48 dp.
+     */
+    private fun largeScreenProblems(): List<String> = everyScreen {
+        val width = rule.onRoot().fetchSemanticsNode().size.width.toFloat()
+        rule.clippedText() + rule.offScreenSideways(width).map { "off screen: $it" } + rule.smallTargets(rule.density, 48f)
+    }
+
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    @Test fun gm_rob_014_tabletLandscapeFitsEveryScreen() {
+        assertThat(largeScreenProblems()).isEmpty()
+    }
+
+    @Config(qualifiers = "w800dp-h1280dp-port-mdpi")
+    @Test fun gm_rob_014_tabletPortraitFitsEveryScreen() {
+        assertThat(largeScreenProblems()).isEmpty()
+    }
+
+    /** A Pixel Fold's inner screen, open, about 841 x 701 dp. */
+    @Config(qualifiers = "w841dp-h701dp-land-xhdpi")
+    @Test fun gm_rob_014_openFoldableFitsEveryScreen() {
+        assertThat(largeScreenProblems()).isEmpty()
+    }
+
     @Test fun gm_a11y_003_gm_pause_045_pauseCardButtonsReachableAtLargestText() {
         RuntimeEnvironment.setFontScale(2.0f)
         rule.setContent { GuardianTheme(DisplaySettings(fontScale = 2.0f)) { CardContent(Fixtures.pauseDuringCall, Fixtures.config, card) } }

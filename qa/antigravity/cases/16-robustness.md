@@ -19,6 +19,7 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 ### GM-ROB-004 · Storage full  `P2`
 **Steps:** fill the emulator's storage (`adb shell dd if=/dev/zero of=/sdcard/fill bs=1m count=<n>`) until a few MB are left, then add photos, trigger events, change settings.
 **Expect:** no crash; record what fails and what the parent sees. Clean up afterwards.
+**In the cloud:** `device_checks.py` `gm_rob_004_storageFull` (API 29 and 36) fills `/data` with one file until about 8 MB are left, then shares a picture to the photo card, takes an unknown call and opens Chase (the pause card and its event), and taps "Pause everything for 1 hour" on "What my family can see". Guardian must not crash and its process and service must still be running; what each step did (added or not, pictures and events saved before and after, the pause shown and saved) goes to the measurements. The filler file is removed whatever happens. Its first run (2026-12-17, API 29) found Guardian crashing on every state write with the disk full (DataStore's IOException); `LocalStore.update` now drops the write and keeps the state it had, which `StorageFullTest.gm_rob_004_fullStorageDropsTheWriteInsteadOfCrashing` proves on the JVM.
 
 ### GM-ROB-005 · Airplane mode and flaky network  `P1`
 **Expect:** in solo mode, nothing changes. In Track B: everything on the phone keeps working offline (cards, lock, screening), events queue (`outbox`) and send later (GM-FAM-041), no error dialogs.
@@ -60,6 +61,7 @@ Budget phones kill apps, lose signal, run out of storage, and get their settings
 ### GM-ROB-014 · Rotation and folding  `P2`
 **Steps:** on a foldable or tablet emulator profile (Pixel Fold, a 10" tablet), go through setup and home.
 **Expect:** portrait lock works or the layout still fits; nothing unusable. Record.
+**In the cloud:** `AccessibilityTest.gm_rob_014_...` (JVM) lays out every parent-facing screen (setup, every consent page, home, the family page, lock settings, every card) on a 10" tablet in landscape (1280 x 800 dp) and portrait, and on an open Pixel Fold (841 x 701 dp). The manifest asks for portrait, but Android 16 ignores that on screens 600 dp wide and up for apps that target it, so the layout itself has to fit: no text cut off, nothing past the sides, no touch target under 48 dp.
 
 ### GM-ROB-015 · Dialer and messages apps missing or replaced  `P2`
 **Steps:** disable the stock Messages app (`pm disable-user`), make a third-party SMS app the default, then none.

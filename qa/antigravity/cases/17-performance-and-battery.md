@@ -23,6 +23,7 @@ Covered by GM-RACC-001. Add the real phone.
 ### GM-PERF-006 · Jank  `P2`
 **Steps:** `adb shell dumpsys gfxinfo app.guardianmode.debug reset`, scroll the home screen and the transparency screen up and down 20 times, then `dumpsys gfxinfo app.guardianmode.debug`.
 **Expect:** janky frames under 5%. Report the numbers.
+**In the cloud:** `device_checks.py` `gm_perf_006_jankScrollingHomeAndFamilyPage` (API 29 and 36) installs the shrunk build (release's R8, as from Play), scrolls the home screen and then "What my family can see" up and down 20 times each after `dumpsys gfxinfo ... reset`, and reads janky frames and the 50th/90th/99th percentile frame times for each into the measurements. Each must be under 5% janky. The emulators draw with a software GPU, where every app misses most frames, so when Guardian is over 5% the check scrolls Android's Settings the same way as a reference: if Settings is also at least 25% janky, Guardian passes when its 90th percentile frame is at most twice Settings' plus 16 ms. A miss on the emulator is still worth checking on a real phone before calling it a bug.
 
 ### GM-PERF-007 · Memory  `P1`
 **Steps:** install the shrunk build (`android: ./gradlew assembleBenchmark`, `app/build/outputs/apk/benchmark/app-benchmark.apk`: release's R8 and resource shrinking under the debug package name and key), finish setup, `adb shell dumpsys meminfo app.guardianmode.debug` after 5 s on home, then with 30 photos, and after an hour idle. The debug APK carries every class of every library, so its number is not the budget's.
