@@ -1,6 +1,7 @@
 package app.guardianmode.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.SerializationException
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -57,7 +59,21 @@ class LocalStore internal constructor(
 
     val current: LocalState get() = state.value
 
-    suspend fun update(transform: (LocalState) -> LocalState): LocalState = store.updateData(transform)
+    /**
+     * Writes [transform]'s result and returns it. When the phone can't write the file (its
+     * storage is full), the change isn't saved and the state as it was comes back: Guardian
+     * keeps running on what it had rather than crashing (GM-ROB-004).
+     */
+    suspend fun update(transform: (LocalState) -> LocalState): LocalState = try {
+        store.updateData(transform)
+    } catch (e: IOException) {
+        Log.w(TAG, "Couldn't save Guardian's state; storage may be full", e)
+        current
+    }
+
+    private companion object {
+        const val TAG = "LocalStore"
+    }
 
     /**
      * Queues an event for the family and lists it on the transparency screen. With no
