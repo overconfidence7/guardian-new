@@ -1960,6 +1960,156 @@ def memory(apk: str, shrunk_apk: str | None = None, **_) -> None:
     check(mb < 150, f"home screen PSS is {mb:.0f} MB on the {build} (bar: 150 MB)")
 
 
+def gfx_stats() -> dict:
+    """Frame counts from `dumpsys gfxinfo` since its last reset: total, janky, and percentiles."""
+    out = sh(f"dumpsys gfxinfo {PKG}")
+    stats = {}
+    for key, pattern in (
+        ("total", r"Total frames rendered:\s*(\d+)"),
+        ("janky", r"Janky frames:\s*(\d+)"),
+        ("p50", r"50th percentile:\s*(\d+)ms"),
+        ("p90", r"90th percentile:\s*(\d+)ms"),
+        ("p99", r"99th percentile:\s*(\d+)ms"),
+    ):
+        m = re.search(pattern, out)
+        if m:
+            stats[key] = int(m.group(1))
+    return stats
+
+
+def screen_centre() -> tuple[int, int, int]:
+    """x, and the y of a long swipe's two ends, for the screen's size."""
+    sizes = re.findall(r"(\d+)x(\d+)", sh("wm size"))  # an override size, when there is one, comes last
+    m = sizes[-1] if sizes else None
+    w, h = (int(m[0]), int(m[1])) if m else (1080, 2400)
+    return w // 2, int(h * 0.75), int(h * 0.3)
+
+
+def jank(apk: str, shrunk_apk: str | None = None, **_) -> None:
+    """GM-PERF-006: scroll the home screen and "What my family can see" up and down 20 times each
+    and read `dumpsys gfxinfo`: janky frames under 5%. Measured on the shrunk build when there is
+    one, as a Play install is (the debug build runs Compose without R8); the numbers go to the
+    measurements either way."""
+    measured = shrunk_apk if shrunk_apk and Path(shrunk_apk).is_file() else apk
+    build = "shrunk build" if measured != apk else "debug build"
+    fresh_app(measured)
+    wait_for(lambda: shield_bounds() is not None, 20)
+    x, low, high = screen_centre()
+
+    def scroll(page: str) -> dict:
+        sh(f"dumpsys gfxinfo {PKG} reset")
+        for _ in range(20):
+            sh(f"input swipe {x} {low} {x} {high} 250")
+            sh(f"input swipe {x} {high} {x} {low} 250")
+        time.sleep(1)
+        stats = gfx_stats()
+        check("total" in stats and "janky" in stats, f"couldn't read gfxinfo after scrolling {page}")
+        pct = 100.0 * stats["janky"] / max(stats["total"], 1)
+        measurements[f"GM-PERF-006 {page} ({build})"] = (
+            f"{stats['janky']}/{stats['total']} janky frames ({pct:.1f}%), "
+            f"50th/90th/99th percentile {stats.get('p50', '?')}/{stats.get('p90', '?')}/{stats.get('p99', '?')} ms"
+        )
+        stats["pct"] = pct
+        return stats
+
+    home = scroll("home screen")
+    shield = shield_bounds()
+    check(shield is not None, "the shield chip isn't on the home screen")
+    left, top, right, bottom = shield
+    sh(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+    check(wait_text("What my family can see", 15), "tapping the shield chip didn't open \"What my family can see\"")
+    family = scroll("What my family can see")
+    note("gm_perf_006", "; ".join(f"{k}: {v}" for k, v in measurements.items() if k.startswith("GM-PERF-006")))
+    sh("input keyevent KEYCODE_HOME")
+    check(home["total"] >= 20 and family["total"] >= 20,
+          f"too few frames drawn to judge (home {home['total']}, family page {family['total']})")
+    check(home["pct"] < 5 and family["pct"] < 5,
+          f"janky frames on the {build}: home {home['pct']:.1f}%, \"What my family can see\" {family['pct']:.1f}% (bar: under 5%)")
+
+
+def free_mb(path: str = "/data") -> int:
+    """Space left for apps on the data partition, in MB."""
+    lines = sh(f"df -k {path}").strip().splitlines()
+    fields = lines[-1].split() if lines else []
+    return int(fields[3]) // 1024 if len(fields) > 3 and fields[3].isdigit() else -1
+
+
+def fill_storage(leave_mb: int) -> int:
+    """Fills /data with one file until about [leave_mb] MB are left; returns what's left."""
+    sh("rm -f /data/local/tmp/gm-fill")
+    size = free_mb() - leave_mb
+    check(size > 0, f"couldn't read the free space on /data ({sh('df -k /data').strip()[:200]})")
+    out = sh(f"fallocate -l {size}m /data/local/tmp/gm-fill 2>&1")
+    if "not found" in out or "inaccessible" in out or free_mb() > leave_mb + 64:
+        # No fallocate (or it didn't take): write zeros instead, a few GB at most on an emulator.
+        sh("rm -f /data/local/tmp/gm-fill")
+        sh(f"dd if=/dev/zero of=/data/local/tmp/gm-fill bs=1048576 count={size} 2>&1", timeout=900)
+    return free_mb()
+
+
+def storage_full(apk: str, **_) -> None:
+    """GM-ROB-004: with only a few MB left on the phone, share a picture to the photo card,
+    take an unknown call and open Chase (a pause card and its event), then pause everything for
+    an hour on "What my family can see" (a settings change). Guardian mustn't crash; what each
+    step did is recorded. The filler file is removed whatever happens."""
+    fresh_app(apk)
+    wait_for(service_running, 30)
+    sh("logcat -b crash -c")
+    seen: list[str] = []
+    try:
+        left = fill_storage(8)
+        seen.append(f"{left} MB left")
+        measurements["GM-ROB-004 space left after filling"] = f"{left} MB"
+        check(0 <= left < 64, f"couldn't fill the storage (still {left} MB free)")
+
+        # A picture shared to the photo card.
+        photos_before = len(read_state().get("localPhotos", []))
+        source = push_picture("gm-full.png")
+        sh(f"am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file://{source} "
+           f"-n {PKG}/app.guardianmode.ui.home.SharePhotosActivity")
+        added = wait_text("Added to your photo card", 20)
+        photos_after = len(read_state().get("localPhotos", []))
+        seen.append(f"share: {'said added' if added else 'showed: ' + screen_words(PKG)[:160]}; pictures saved {photos_before} -> {photos_after}")
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+
+        # An unknown call, then Chase: the pause card and its event.
+        events_before = len(read_state().get("sharedEvents", []))
+        standard_call()
+        dismiss_safe_word()
+        card = pause_card_after_open()
+        events_after = len(read_state().get("sharedEvents", []))
+        seen.append(f"pause card after the call: {'shown' if card else 'not shown'}; events kept {events_before} -> {events_after}")
+
+        # A settings change: pause everything for an hour.
+        sh("input keyevent KEYCODE_HOME")
+        wait_for(lambda: shield_bounds() is not None, 20)
+        shield = shield_bounds()
+        paused = "the shield chip wasn't on the home screen"
+        if shield is not None:
+            left_x, top, right, bottom = shield
+            sh(f"input tap {(left_x + right) // 2} {(top + bottom) // 2}")
+            if wait_text("What my family can see", 15) and tap_text_scrolling("Pause everything for 1 hour", swipes=4):
+                shown = wait_text("Paused until", 10)
+                saved = wait_for(lambda: (read_state().get("pausedUntil") or 0) > 0, 10) is not None
+                paused = f"{'shows' if shown else 'does not show'} \"Paused until\", {'saved' if saved else 'not saved'}"
+            else:
+                paused = f"couldn't reach the pause button ({screen_words(PKG)[:160]})"
+        seen.append(f"pause for 1 hour: {paused}")
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(2)
+        crashes = guardian_crashes()
+        alive = guardian_pid() != ""
+        seen.append(f"crashes: {len(crashes)}; process running: {alive}")
+    finally:
+        sh("rm -f /data/local/tmp/gm-fill")
+        measurements["GM-ROB-004 with storage full"] = "; ".join(seen)
+        note("gm_rob_004", "; ".join(seen))
+    check(not crashes, f"Guardian crashed with the storage full: {' | '.join(c[:300] for c in crashes[:2])}")
+    check(alive, f"Guardian's process wasn't running after the steps with the storage full ({diagnosis()})")
+    check(wait_for(service_running, 30) is not None, "GuardianService wasn't running after the storage was freed again")
+
+
 def kill_guardian() -> str:
     """Ends Guardian's process the way Android does when it needs the memory: kill -9, as root.
     (`am kill` only takes cached processes, and Guardian runs a foreground service.) Returns the
@@ -2602,6 +2752,7 @@ CHECKS = [
     ("gm_svc_001_serviceRunsAfterSetup", service_starts, True),
     ("gm_priv_023_noBannedCapabilitiesInPractice", no_banned_capabilities, True),
     ("gm_perf_007_homeScreenMemory", memory, True),
+    ("gm_perf_006_jankScrollingHomeAndFamilyPage", jank, True),
     ("gm_svc_007_survivesUpdate", survives_update, True),
     ("gm_rob_012_upgradeFromTheTestingBuild", upgrade_from_testing_build, True),
     ("gm_svc_008_forceStopThenHome", force_stop_then_home, True),
@@ -2618,6 +2769,7 @@ CHECKS = [
     ("gm_rob_005_offlineUnknownCallSilencedAndPauseCard", offline_calls, True),
     ("gm_svc_010_pauseCardWithMemoryShort", low_memory, True),
     ("gm_rob_001_processDeathOnEveryScreen", process_death_everywhere, True),
+    ("gm_rob_004_storageFull", storage_full, True),
     ("gm_lock_063_gm_tran_014_safeModeUninstallsWithoutTheCode", safe_mode_uninstall, True),
 ]
 
