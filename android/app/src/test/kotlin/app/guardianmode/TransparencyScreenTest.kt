@@ -355,4 +355,11 @@ class TransparencyScreenTest {
         rule.onNodeWithText("Needs to be turned back on").assertDoesNotExist()
         rule.onAllNodesWithText("Turn on").assertCountEquals(0)
     }
+
+    /** GM-ROB-004: with the phone out of space, a pause that couldn't be saved is said under the button. */
+    @Test fun gm_rob_004_unsavedPauseIsSaidUnderTheButton() {
+        show(ui().copy(pauseProblem = app.guardianmode.ui.MainActivity.PAUSE_NOT_SAVED))
+        rule.onNodeWithText("Pause everything for 1 hour").assertExists()
+        rule.onNodeWithText(app.guardianmode.ui.MainActivity.PAUSE_NOT_SAVED).performScrollTo().assertExists()
+    }
 }

@@ -20,12 +20,18 @@ class ProtectionController(
     private val brain: GuardianBrain,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun pauseFor(millis: Long) {
-        refreshNotification(store.update { it.copy(pausedUntil = clock() + millis) })
+    /** Pauses everything for [millis]. False when the phone couldn't save it (storage full): nothing changed. */
+    suspend fun pauseFor(millis: Long): Boolean {
+        val state = store.tryUpdate { it.copy(pausedUntil = clock() + millis) } ?: return false
+        refreshNotification(state)
+        return true
     }
 
-    suspend fun resume() {
-        refreshNotification(store.update { it.copy(pausedUntil = 0) })
+    /** Turns protection back on. False when the phone couldn't save it (storage full): still paused. */
+    suspend fun resume(): Boolean {
+        val state = store.tryUpdate { it.copy(pausedUntil = 0) } ?: return false
+        refreshNotification(state)
+        return true
     }
 
     // Posts from the state just written, not LocalStore.current, which catches up a moment later.

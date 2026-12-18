@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private var destination by mutableStateOf(DEST_HOME)
     private var needsAttention by mutableStateOf(false)
     private var missing by mutableStateOf(emptyList<Capability>())
+    /** The last pause or turn-back-on couldn't be saved; "What my family can see" says so (GM-ROB-004). */
+    private var pauseProblem by mutableStateOf<String?>(null)
     /** Pause cards can't arm without the call-screening role; the home screen says so (GM-PAUSE-009). */
     private var screeningRoleHeld by mutableStateOf(true)
     /** Where to go back to, and what to do, once the lock code is entered. */
@@ -170,7 +172,10 @@ class MainActivity : ComponentActivity() {
                 if (destination in SECURE_DESTINATIONS) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
-            BackHandler(enabled = destination != DEST_HOME) { destination = if (destination == DEST_UNLOCK) unlockReturn else DEST_HOME }
+            BackHandler(enabled = destination != DEST_HOME) {
+                pauseProblem = null
+                destination = if (destination == DEST_UNLOCK) unlockReturn else DEST_HOME
+            }
             when (destination) {
                 DEST_APPS -> AllAppsScreen(
                     apps = state.config.allowedApps.mapNotNull { pkg -> appLabel(pkg)?.let { AppEntry(pkg, it) } }.sortedBy { it.label.lowercase() },
@@ -226,6 +231,7 @@ class MainActivity : ComponentActivity() {
                         lockLevel = state.config.lock.level,
                         hasCode = state.lockCodeHash.isNotEmpty(),
                         missing = missing,
+                        pauseProblem = pauseProblem,
                     ),
                     actions = transparencyActions,
                 )
@@ -295,11 +301,15 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPauseHour() = withCode(LockedAction.PROTECTION_SETTINGS) {
-            lifecycleScope.launch { container.protection.pauseFor(60 * 60_000L) }
+            lifecycleScope.launch {
+                pauseProblem = if (container.protection.pauseFor(60 * 60_000L)) null else PAUSE_NOT_SAVED
+            }
         }
 
         override fun onResume() {
-            lifecycleScope.launch { container.protection.resume() }
+            lifecycleScope.launch {
+                pauseProblem = if (container.protection.resume()) null else RESUME_NOT_SAVED
+            }
         }
 
         override fun onRemoveHelper(helper: HelperInfo) = withCode(LockedAction.PROTECTION_SETTINGS) {
@@ -323,10 +333,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        override fun onBack() { destination = DEST_HOME }
+        override fun onBack() {
+            pauseProblem = null
+            destination = DEST_HOME
+        }
     }
 
     companion object {
+        /** Said when "Pause everything for 1 hour" couldn't be saved: the phone is out of space. */
+        const val PAUSE_NOT_SAVED = "Guardian couldn't pause. This phone is out of space. Delete some photos or apps, then try again."
+        /** Said when "Turn protection back on" couldn't be saved: still paused. */
+        const val RESUME_NOT_SAVED = "Guardian couldn't turn back on. This phone is out of space. Delete some photos or apps, then try again."
         /** Said when a home button has no app on this phone to open. */
         fun noAppMessage(label: String) = "There's no app on this phone to open $label."
 
