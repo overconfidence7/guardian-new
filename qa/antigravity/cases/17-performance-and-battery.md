@@ -44,3 +44,4 @@ Covered by GM-RACC-001. Add the real phone.
 
 ### GM-PERF-012 · Battery with a long call  `P2`
 **Expect:** a 30-minute unknown call with the screen off doesn't add noticeable drain beyond the call itself.
+**In the cloud:** `device_checks.py` `gm_perf_012_longCallWithTheScreenOff` (API 29 and 36) answers an unknown call, turns the screen off (holding a kernel wake lock so the emulator's CPU keeps running, as for GM-PERF-011) and samples Guardian's CPU time over 3 minutes of the call: under 2% of one core, with the watch loop on its 5 s call wait (at most one look per 5 s). The phone app's CPU over the same time goes to the measurements as the call's own cost. 3 minutes stand in for 30 because the cost is per tick. After hanging up, Guardian must have saved the call's end.

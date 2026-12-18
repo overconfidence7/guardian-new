@@ -15,6 +15,7 @@ the debug APK except the memory budget (GM-PERF-007), which measures the shrunk
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -1794,6 +1795,28 @@ def loop_stats() -> dict:
             "waits": dict((int(k), int(v)) for k, v in re.findall(r"(\d+)ms=(\d+)", waits.group(1) if waits else ""))}
 
 
+@contextlib.contextmanager
+def screen_off_awake():
+    """Screen off, with a kernel wake lock held so the emulator's CPU keeps running; on the way
+    out the screen comes back on and the lock is let go. The API 29 emulator otherwise suspends
+    its CPU with the screen off, and every adb shell command hangs until it wakes, for ten
+    minutes at a time (GM-PERF-011 on 12-03, 12-11, 12-15 and 12-17). A phone's CPU runs while
+    an app is busy too; the lock changes nothing about Guardian's own CPU time or its loop."""
+    adb("root", ok=False)
+    adb("wait-for-device", timeout=60)
+    held = sh("echo guardian_checks > /sys/power/wake_lock && echo held").strip() == "held"
+    print(f"  kernel wake lock for the screen-off sample: {'held' if held else 'not available'}")
+    sh("input keyevent KEYCODE_SLEEP")
+    try:
+        yield
+    finally:
+        wake()
+        if held:
+            sh("echo guardian_checks > /sys/power/wake_unlock")
+        adb("unroot", ok=False)
+        adb("wait-for-device", timeout=60)
+
+
 def screen_off_idle(apk: str, **_) -> None:
     """GM-PERF-011 (host side) and GM-SVC-013: with the screen off and no call, the service waits
     30 s between checks (core WatchCadenceTest), so Guardian's process should be idle nearly all
@@ -1810,17 +1833,7 @@ def screen_off_idle(apk: str, **_) -> None:
           f"dumpsys says nothing about Guardian's watch loop: {' '.join(sh(f'dumpsys activity service {SERVICE}').split())[-400:]}")
     hz_out = sh("getconf CLK_TCK").strip()
     hz = int(hz_out) if hz_out.isdigit() else 100
-    # With the screen off the API 29 emulator can suspend its CPU, and then every adb shell
-    # command hangs until it wakes, for ten minutes at a time (GM-PERF-011 on 12-03, 12-11, 12-15
-    # and 12-17: KEYCODE_WAKEUP, dismiss-keyguard and dumpsys all timing out). A kernel wake lock,
-    # held only for the sample, keeps the CPU running as a phone's would while an app is busy;
-    # it changes nothing about Guardian's own CPU time or its loop, which is what's measured.
-    adb("root", ok=False)
-    adb("wait-for-device", timeout=60)
-    held = sh("echo guardian_checks > /sys/power/wake_lock && echo held").strip() == "held"
-    print(f"  kernel wake lock for the screen-off sample: {'held' if held else 'not available'}")
-    sh("input keyevent KEYCODE_SLEEP")
-    try:
+    with screen_off_awake():
         check(wait_for(lambda: "mWakefulness=Awake" not in sh("dumpsys power"), 10) is not None, "the screen didn't go off")
         time.sleep(10)  # let the screen-off broadcast and the loop's last fast check pass
         pid = guardian_pid()
@@ -1844,12 +1857,6 @@ def screen_off_idle(apk: str, **_) -> None:
         check(not loop_after["screenOn"] and loop_after["lastWait"] == 30_000,
               f"with the screen off and no call the watch loop should wait 30 s; its last wait was {loop_after['lastWait']} ms (screen on: {loop_after['screenOn']})")
         check(looks_off <= 3, f"the watch loop looked {looks_off} times in {window} s with the screen off and no call (30 s waits allow 3)")
-    finally:
-        wake()
-        if held:
-            sh("echo guardian_checks > /sys/power/wake_unlock")
-        adb("unroot", ok=False)
-        adb("wait-for-device", timeout=60)
     time.sleep(5)
     on_before = loop_stats()
     time.sleep(30)
@@ -1860,6 +1867,65 @@ def screen_off_idle(apk: str, **_) -> None:
     check(on_after["screenOn"] and on_after["lastWait"] <= 3_000 and looks_on >= 8,
           f"with the screen back on the watch loop should look every 3 s or faster; it looked {looks_on} times in 30 s, "
           f"last wait {on_after['lastWait']} ms (screen on: {on_after['screenOn']}; {diagnosis()})")
+
+
+def long_call_screen_off(apk: str, **_) -> None:
+    """GM-PERF-012: an unknown call answered and left running with the screen off. Guardian ticks
+    a call every 5 s with the screen off (WatchCadence.SCREEN_OFF_CALL_MILLIS), so its cost over
+    the call should stay small next to the call itself: Guardian's CPU time over 3 minutes of the
+    call (the case's 30 minutes scaled down; the cost is per tick, so it's the rate that matters)
+    must stay under 2% of one core, the same bar as with the screen off and no call, and the loop
+    must be on its 5 s call wait. The phone app's CPU over the same time goes to the measurements
+    as the call's own cost. After hanging up, Guardian must save the call's end, so pause cards are armed."""
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    broadcasts_idle()
+    hz_out = sh("getconf CLK_TCK").strip()
+    hz = int(hz_out) if hz_out.isdigit() else 100
+    adb("emu", "gsm", "call", UNKNOWN)
+    try:
+        check(wait_for(lambda: call_state() == 1, 15) is not None, "the fake call never rang")
+        time.sleep(2)
+        adb("emu", "gsm", "accept", UNKNOWN, ok=False)
+        if wait_for(lambda: call_state() == 2, 3) is None:
+            sh("input keyevent KEYCODE_CALL")
+        check(wait_for(lambda: call_state() == 2, 10) is not None, "couldn't answer the fake call")
+        time.sleep(5)
+        with screen_off_awake():
+            check(wait_for(lambda: "mWakefulness=Awake" not in sh("dumpsys power"), 10) is not None, "the screen didn't go off during the call")
+            time.sleep(10)
+            pid = guardian_pid()
+            check(pid != "", "Guardian's process isn't running")
+            dialer_pids = [p for p in sh("pidof com.android.dialer com.google.android.dialer com.android.server.telecom").split() if p.isdigit()]
+            before = cpu_ticks(pid)
+            dialer_before = {p: cpu_ticks(p) for p in dialer_pids}
+            loop_before = loop_stats()
+            check(before is not None, f"couldn't read /proc/{pid}/stat")
+            window = 180
+            time.sleep(window)
+            check(call_state() == 2, f"the call ended by itself during the sample (call state {call_state()})")
+            check(guardian_pid() == pid, f"Guardian's process changed during the call ({pid} -> {guardian_pid() or 'none'})")
+            after = cpu_ticks(pid)
+            loop_after = loop_stats()
+            check(after is not None, f"couldn't read /proc/{pid}/stat after the sample")
+            dialer_ticks = sum((cpu_ticks(p) or 0) - (t or 0) for p, t in dialer_before.items() if t is not None)
+        percent = (after - before) / hz / window * 100
+        phone = f"{dialer_ticks / hz / window * 100:.2f}% of one core" if dialer_pids else "phone app not found"
+        looks = loop_after.get("looks", 0) - loop_before.get("looks", 0)
+        measurements["GM-PERF-012 call with the screen off: Guardian CPU"] = (
+            f"{percent:.2f}% of one core over {window} s ({after - before} ticks at {hz} Hz); "
+            f"the phone app: {phone}; watch loop {looks} looks, last wait {loop_after.get('lastWait', '?')} ms")
+        note("gm_perf_012", measurements["GM-PERF-012 call with the screen off: Guardian CPU"])
+        check(percent < 2.0, f"Guardian used {percent:.2f}% of one core during a call with the screen off (bar: 2%; the phone app: {phone})")
+        check(bool(loop_before) and bool(loop_after), f"couldn't read the watch loop from dumpsys (before: {loop_before}, after: {loop_after})")
+        check(loop_after["lastWait"] == 5_000 and looks <= window // 5 + 3,
+              f"during a call with the screen off the watch loop should wait 5 s; it looked {looks} times in {window} s, "
+              f"last wait {loop_after['lastWait']} ms (screen on: {loop_after['screenOn']})")
+    finally:
+        adb("emu", "gsm", "cancel", UNKNOWN, ok=False)
+        wait_for(lambda: call_state() == 0, 10)
+    check(wait_for(lambda: (read_state().get("lastUnknownCallEndedAt") or 0) > 0, 15) is not None,
+          "after hanging up the long call, Guardian never saved its end (lastUnknownCallEndedAt)")
 
 
 def killed_after_call(apk: str, **_) -> None:
@@ -2792,6 +2858,7 @@ CHECKS = [
     ("gm_svc_008_forceStopThenHome", force_stop_then_home, True),
     ("gm_racc_004_installWhileStoppedWarnsOnceGuardianRunsAgain", install_while_stopped, True),
     ("gm_perf_011_gm_svc_013_screenOffServiceIsIdle", screen_off_idle, True),
+    ("gm_perf_012_longCallWithTheScreenOff", long_call_screen_off, True),
     ("gm_svc_003_stoppedFromActiveAppsComesBackOnHome", stopped_from_active_apps, True),
     ("gm_svc_009_unknownCallDuringDoze", doze_call, True),
     ("gm_pause_042_processKilledAfterCall", killed_after_call, True),
