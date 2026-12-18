@@ -931,6 +931,22 @@ def tap_text_scrolling(text: str, swipes: int = 4) -> bool:
     return False
 
 
+def wait_text_scrolling(prefix: str, seconds: float = 10, swipes: int = 3) -> bool:
+    """A line starting with [prefix] on Guardian's page ("Paused until 3:45 PM"), swiping the
+    page up a little when it may be below the fold (a line under a button that
+    tap_text_scrolling found at the bottom edge)."""
+    def there() -> bool:
+        return any(n.get("text", "").startswith(prefix) for n in dump_nodes(ui_dump()))
+    if wait_for(there, seconds, interval=0.5) is not None:
+        return True
+    for _ in range(swipes):
+        sh("input swipe 540 1500 540 1000 300")
+        time.sleep(1)
+        if there():
+            return True
+    return False
+
+
 CONSENT_TITLES = ["A simpler home screen", "Pause before sending money", "Quiet unknown callers",
                   'A daily "I\'m OK"', "Reminders", "Keep Guardian awake"]
 
@@ -2207,9 +2223,11 @@ def storage_full(apk: str, **_) -> None:
             sh(f"input tap {(left_x + right) // 2} {(top + bottom) // 2}")
             if wait_text("What my family can see", 15) and tap_text_scrolling("Pause everything for 1 hour", swipes=4):
                 saved = wait_for(lambda: (read_state().get("pausedUntil") or 0) > 0, 10) is not None
-                shown = wait_text("Paused until" if saved else "Guardian couldn't pause", 10)
+                shown = wait_text_scrolling("Paused until" if saved else "Guardian couldn't pause", 6)
                 said = "\"Paused until\"" if saved else "that it couldn't pause"
                 paused = f"{'saved' if saved else 'not saved'}, {'says' if shown else 'does not say'} {said}"
+                if not shown:
+                    paused += f" (screen: {screen_words(PKG)[:240]})"
                 pause_ok = shown
             else:
                 paused = f"couldn't reach the pause button ({screen_words(PKG)[:160]})"
