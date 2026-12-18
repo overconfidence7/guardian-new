@@ -841,7 +841,13 @@ def photos_survive(apk: str, **_) -> None:
     sh("rm /data/local/tmp/gm-photo.png")
 
     def still_there(when: str) -> None:
-        state = read_state()
+        # Right after `install -r` (and a reboot) run-as can fail for a few seconds while the
+        # package is being updated, and read_state() then returns {}: that read nothing, it
+        # didn't find the photo gone (the 12-18 API 29 branch run). Wait for a real read.
+        state: dict = {}
+        if wait_for(lambda: bool(state.update(read_state()) or state), 20) is None:
+            raw = adb("exec-out", "run-as", PKG, "cat", "files/datastore/guardian_state.json", ok=False)
+            check(False, f"{when}: couldn't read Guardian's saved state for 20 s ({raw.strip()[:160]!r})")
         ids = [p.get("id") for p in state.get("localPhotos", [])]
         check(photo_id in ids, f"{when}: the photo is gone from Guardian's saved state (localPhotos={ids})")
         size = sh(f"run-as {PKG} stat -c %s files/photos/{photo_id}.jpg").strip()
