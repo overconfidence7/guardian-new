@@ -476,8 +476,17 @@ def protected() -> bool:
 
 
 def ui_dump() -> str:
+    # The old dump goes first, so a dump that couldn't be written reads as nothing, not as
+    # the screen from before. With the storage nearly full (GM-ROB-004) writing it can fail;
+    # then the dump goes to the terminal instead, which needs no space.
+    sh("rm -f /sdcard/gm-ui.xml")
     sh("uiautomator dump /sdcard/gm-ui.xml", timeout=30)
-    return adb("exec-out", "cat", "/sdcard/gm-ui.xml", ok=False)
+    xml = adb("exec-out", "cat", "/sdcard/gm-ui.xml", ok=False)
+    if "<hierarchy" not in xml:
+        out = adb("exec-out", "uiautomator", "dump", "/dev/tty", ok=False)
+        start, end = out.find("<?xml"), out.rfind("</hierarchy>")
+        xml = out[start:end + len("</hierarchy>")] if start >= 0 and end > start else xml
+    return xml
 
 
 def dump_nodes(xml: str) -> list[dict[str, str]]:
@@ -2192,13 +2201,16 @@ def storage_full(apk: str, **_) -> None:
         wait_for(lambda: shield_bounds() is not None, 20)
         shield = shield_bounds()
         paused = "the shield chip wasn't on the home screen"
+        pause_ok = False
         if shield is not None:
             left_x, top, right, bottom = shield
             sh(f"input tap {(left_x + right) // 2} {(top + bottom) // 2}")
             if wait_text("What my family can see", 15) and tap_text_scrolling("Pause everything for 1 hour", swipes=4):
-                shown = wait_text("Paused until", 10)
                 saved = wait_for(lambda: (read_state().get("pausedUntil") or 0) > 0, 10) is not None
-                paused = f"{'shows' if shown else 'does not show'} \"Paused until\", {'saved' if saved else 'not saved'}"
+                shown = wait_text("Paused until" if saved else "Guardian couldn't pause", 10)
+                said = "\"Paused until\"" if saved else "that it couldn't pause"
+                paused = f"{'saved' if saved else 'not saved'}, {'says' if shown else 'does not say'} {said}"
+                pause_ok = shown
             else:
                 paused = f"couldn't reach the pause button ({screen_words(PKG)[:160]})"
         seen.append(f"pause for 1 hour: {paused}")
@@ -2213,6 +2225,8 @@ def storage_full(apk: str, **_) -> None:
         note("gm_rob_004", "; ".join(seen))
     check(not crashes, f"Guardian crashed with the storage full: {' | '.join(c[:300] for c in crashes[:2])}")
     check(alive, f"Guardian's process wasn't running after the steps with the storage full ({diagnosis()})")
+    # A pause that saved shows when it ends; one that couldn't be saved says so (12-18: neither showed).
+    check(pause_ok, f"\"Pause everything for 1 hour\" with the storage full: {paused}")
     check(wait_for(service_running, 30) is not None, "GuardianService wasn't running after the storage was freed again")
 
 

@@ -50,4 +50,29 @@ class StorageFullTest {
             scope.cancel()
         }
     }
+
+    /** GM-ROB-004: "Pause everything for 1 hour" with the disk full reports that nothing changed. */
+    @Test fun gm_rob_004_pauseThatCouldntBeSavedSaysSo() = runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        app.guardianmode.protection.Notifications.createChannels(context)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val store = LocalStore(FullDisk(LocalState(onboardingDone = true)), scope)
+            val capabilities = app.guardianmode.protection.Capabilities(context)
+            val lock = app.guardianmode.protection.LockManager(context, store)
+            val brain = app.guardianmode.protection.GuardianBrain(store, app.guardianmode.protection.CardLauncher(context, capabilities), capabilities, lock, scope)
+            val controller = app.guardianmode.protection.ProtectionController(
+                context, store, app.guardianmode.cloud.CloudSync(context, store, scope), capabilities,
+                app.guardianmode.protection.InstallWatcher(context), brain,
+            )
+
+            assertThat(store.tryUpdate { it.copy(pausedUntil = 1) }).isNull()
+            assertThat(controller.pauseFor(60 * 60_000L)).isFalse()
+            assertThat(controller.resume()).isFalse()
+            assertThat(store.current.pausedUntil).isEqualTo(0L)
+        } finally {
+            scope.cancel()
+        }
+    }
 }
+

@@ -64,11 +64,17 @@ class LocalStore internal constructor(
      * storage is full), the change isn't saved and the state as it was comes back: Guardian
      * keeps running on what it had rather than crashing (GM-ROB-004).
      */
-    suspend fun update(transform: (LocalState) -> LocalState): LocalState = try {
+    suspend fun update(transform: (LocalState) -> LocalState): LocalState = tryUpdate(transform) ?: current
+
+    /**
+     * Like [update], but says when the change couldn't be saved: null then. For changes the
+     * parent asked for, so the screen can tell them it didn't happen (GM-ROB-004).
+     */
+    suspend fun tryUpdate(transform: (LocalState) -> LocalState): LocalState? = try {
         store.updateData(transform)
     } catch (e: IOException) {
         Log.w(TAG, "Couldn't save Guardian's state; storage may be full", e)
-        current
+        null
     }
 
     private companion object {

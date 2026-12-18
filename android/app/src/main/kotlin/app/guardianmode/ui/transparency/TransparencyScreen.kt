@@ -66,6 +66,8 @@ data class TransparencyUi(
     val hasCode: Boolean = false,
     /** Permissions Android has taken back from something the parent said yes to. */
     val missing: List<Capability> = emptyList(),
+    /** Said under the pause button when the last pause or turn-back-on couldn't be saved. */
+    val pauseProblem: String? = null,
 )
 
 interface TransparencyActions {
@@ -118,6 +120,9 @@ fun TransparencyScreen(ui: TransparencyUi, actions: TransparencyActions, zone: Z
             }
         } else {
             BigButton("Pause everything for 1 hour", actions::onPauseHour, icon = Icons.Rounded.PauseCircle, primary = false)
+        }
+        ui.pauseProblem?.let {
+            Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp))
         }
 
         Section("Your helpers")
