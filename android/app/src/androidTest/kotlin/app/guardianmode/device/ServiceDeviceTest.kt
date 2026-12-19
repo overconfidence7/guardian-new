@@ -63,11 +63,22 @@ class ServiceDeviceTest {
         rule.device.openNotification()
         val row = By.text("Guardian Mode is on")
         assertWithMessage("the notification in the shade").that(rule.waitFor(row, 8_000)).isTrue()
-        val y = rule.find(row).visibleBounds.centerY()
         val w = rule.device.displayWidth
-        rule.device.swipe(w / 10, y, w * 9 / 10, y, 8)
-        val dismissed = rule.waitUntil(5_000) { rule.protectionNotification() == null }
-        Log.i(TAG, "GM-SVC-002 API ${Build.VERSION.SDK_INT}: swiped away=$dismissed")
+        fun swipe(steps: Int) {
+            val y = rule.find(row).visibleBounds.centerY()
+            rule.device.swipe(w / 10, y, w * 9 / 10, y, steps)
+        }
+        swipe(8)
+        var dismissed = rule.waitUntil(5_000) { rule.protectionNotification() == null }
+        // The shade can still be settling when the row's place is read (12-19, API 36: one swipe
+        // missed and the row stayed put). If the row is still there to swipe, swipe it again,
+        // slower, from where it is now; on Android 13 and older it stays whatever is done.
+        val again = !dismissed && rule.has(row)
+        if (again) {
+            swipe(20)
+            dismissed = rule.waitUntil(5_000) { rule.protectionNotification() == null }
+        }
+        Log.i(TAG, "GM-SVC-002 API ${Build.VERSION.SDK_INT}: swiped away=$dismissed (second swipe: $again)")
         if (rule.has(row) || rule.device.currentPackageName == "com.android.systemui") rule.closeShade()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             assertWithMessage("Android ${Build.VERSION.SDK_INT} keeps a foreground service's notification").that(dismissed).isFalse()
