@@ -1959,6 +1959,56 @@ def long_call_screen_off(apk: str, **_) -> None:
           "after hanging up the long call, Guardian never saved its end (lastUnknownCallEndedAt)")
 
 
+def notifications_denied(apk: str, **_) -> None:
+    """GM-SVC-011: the parent turns off Guardian's notifications (POST_NOTIFICATIONS revoked,
+    API 33+; `pm revoke` also ends its process, as Settings does). Guardian must come back when
+    Home is pressed and keep protecting without its notification:
+      1. the service runs again and is still a foreground service, which is what Android's
+         "Active apps" list shows, notification or not;
+      2. the home chip says "Check me", since reminders were agreed to and need notifications;
+      3. after an unknown call, opening Chase still brings up the pause card (cards open
+         directly over the app; only the notification fallback needs the permission).
+    What the shade and the chip showed goes to the measurements. The permission is given back
+    whatever happens."""
+    if sdk() < 33:
+        raise CheckSkipped(f"API {sdk()} has no notification permission (Android 13 added it)")
+    fresh_app(apk)
+    check(wait_for(service_running, 30) is not None, f"the service never started after setup ({diagnosis()})")
+    consent = read_state().get("consent") or {}
+    seen: list[str] = [f"reminders agreed to: {consent.get('reminders')}"]
+    try:
+        sh(f"pm revoke {PKG} android.permission.POST_NOTIFICATIONS")
+        granted = "POST_NOTIFICATIONS: granted=true" in sh(f"dumpsys package {PKG} | grep POST_NOTIFICATIONS")
+        check(not granted, "couldn't revoke POST_NOTIFICATIONS")
+        time.sleep(2)
+        wake()
+        sh("input keyevent KEYCODE_HOME")
+        back = wait_for(service_running, 30)
+        services = sh(f"dumpsys activity services {SERVICE}")
+        foreground = "isForeground=true" in services
+        title = protection_notification()
+        seen.append(f"service back after Home: {'in %.0f s' % back if back is not None else 'no'}; foreground (Active apps): {foreground}; "
+                    f"notification in the shade: {title!r}")
+        check(back is not None, f"Guardian's service didn't come back after Home with notifications off ({diagnosis()})")
+        check(foreground, f"with notifications off the service isn't a foreground service, so Active apps won't list it: {' '.join(services.split())[:300]}")
+
+        wait_for(lambda: shield_bounds() is not None, 20)
+        chip = next((n.get("content-desc", "") for n in dump_nodes(ui_dump()) if "What my family can see." in n.get("content-desc", "")), "")
+        seen.append(f"home chip: {chip!r}")
+        if consent.get("reminders"):
+            check(chip.startswith("Check me"), f"with notifications off and reminders agreed to, the home chip says {chip!r}, not \"Check me\"")
+
+        standard_call()
+        dismiss_safe_word()
+        card = pause_card_after_open()
+        seen.append(f"pause card after an unknown call: {'shown' if card else 'not shown'}")
+        check(card, f"with notifications off, opening Chase after an unknown call didn't bring up the pause card ({'; '.join(open_notes)})")
+    finally:
+        sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+        measurements["GM-SVC-011 notifications off"] = "; ".join(seen)
+        note("gm_svc_011", "; ".join(seen))
+
+
 def killed_after_call(apk: str, **_) -> None:
     """GM-PAUSE-042: Android kills Guardian in the background after the call.
 
@@ -2898,6 +2948,7 @@ CHECKS = [
     ("gm_perf_011_gm_svc_013_screenOffServiceIsIdle", screen_off_idle, True),
     ("gm_perf_012_longCallWithTheScreenOff", long_call_screen_off, True),
     ("gm_svc_003_stoppedFromActiveAppsComesBackOnHome", stopped_from_active_apps, True),
+    ("gm_svc_011_notificationsOffKeepsProtecting", notifications_denied, True),
     ("gm_svc_009_unknownCallDuringDoze", doze_call, True),
     ("gm_pause_042_processKilledAfterCall", killed_after_call, True),
     ("gm_photo_009_photosSurviveRestartUpdateAndReboot", photos_survive, True),
