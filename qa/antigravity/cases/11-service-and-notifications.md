@@ -48,6 +48,7 @@
 ### GM-SVC-011 · Notification permission denied  `P1`
 **Steps:** API 33+: revoke POST_NOTIFICATIONS.
 **Expect:** the service still runs (foreground services run without the permission, but the notification is hidden in the shade; check the "Active apps" list shows it). Cards that fall back to notifications won't show; record what the parent sees. Home chip "Check me" if reminders were agreed to.
+**In the cloud:** `device_checks.py` `gm_svc_011_notificationsOffKeepsProtecting` (API 36; skipped on API 29, which has no notification permission) revokes POST_NOTIFICATIONS after setup (which also ends Guardian's process), presses Home and checks: the service comes back and is still a foreground service (what "Active apps" lists), the home chip says "Check me" when reminders were agreed to, and after an unknown call opening Chase still brings up the pause card. What the shade and the chip showed goes to the measurements; the permission is given back afterwards.
 
 ### GM-SVC-012 · Notification channels  `P2`
 **Expect:** four channels with plain names: "Guardian Mode is on", "Pause cards", "Reminders", "From your family". Turning off "Pause cards" in Settings: record whether the fallback card notifications disappear and whether Guardian notices.
