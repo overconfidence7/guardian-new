@@ -97,8 +97,8 @@ class DeviceRule(
         keepCpuAwake()
         wake()
         // Long waits (a 1-minute "long call") must not let the screen time out underneath.
-        shell("svc power stayon true")
-        shell("settings put system screen_off_timeout 1800000")
+        setupShell("svc power stayon true")
+        setupShell("settings put system screen_off_timeout 1800000")
         if (grantAll) grantEverything()
         closeLeftoverApps()
         runCatching {
@@ -259,6 +259,21 @@ class DeviceRule(
         }
     }
 
+    /**
+     * [shell] for the setup commands that are safe to repeat (settings, grants). The emulator
+     * now and then never answers one shell command while the next one goes through (2026-12-22,
+     * API 36: `svc power stayon true` hung for 90 s before GM-SVC-004, and the tests after it
+     * ran normally), so a setup command that hangs is tried once more instead of failing a test
+     * it has nothing to do with. A second hang still fails.
+     */
+    fun setupShell(command: String): String =
+        try {
+            shell(command, SETUP_SHELL_FIRST_TRY)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "trying `${command.take(80)}` once more")
+            shell(command)
+        }
+
     fun grantEverything() {
         listOf(
             "pm grant $pkg android.permission.READ_PHONE_STATE",
@@ -272,7 +287,7 @@ class DeviceRule(
             "cmd role add-role-holder android.app.role.HOME $pkg",
             "cmd role add-role-holder android.app.role.CALL_SCREENING $pkg",
             "dumpsys deviceidle whitelist +$pkg",
-        ).forEach { shell(it) }
+        ).forEach { setupShell(it) }
         ensureHomeResolves()
     }
 
@@ -1265,6 +1280,7 @@ class DeviceRule(
         const val TEST_LIMIT_MINUTES = 15L
         /** The longest any one shell command may take ([shell]). */
         const val SHELL_LIMIT = 90_000L
+        const val SETUP_SHELL_FIRST_TRY = 30_000L
         /** Threads for [shell] and [withLimit]; daemon threads, so one left stuck holds nothing up. */
         private val WORKERS = Executors.newCachedThreadPool { r -> Thread(r, "DeviceRule-worker").apply { isDaemon = true } }
         /** How long to watch for something that must not appear. */
