@@ -1977,9 +1977,14 @@ def notifications_denied(apk: str, **_) -> None:
     consent = read_state().get("consent") or {}
     seen: list[str] = [f"reminders agreed to: {consent.get('reminders')}"]
     try:
+        old_pid = guardian_pid()
         sh(f"pm revoke {PKG} android.permission.POST_NOTIFICATIONS")
         granted = "POST_NOTIFICATIONS: granted=true" in sh(f"dumpsys package {PKG} | grep POST_NOTIFICATIONS")
         check(not granted, "couldn't revoke POST_NOTIFICATIONS")
+        # The 12-30 API 36 run saw the service "back in 0 s": that was the old process still
+        # dying, and no card came later. So wait for the revoke to really end it first.
+        ended = wait_for(lambda: guardian_pid() != old_pid, 15)
+        seen.append(f"old process {old_pid or 'none'} ended by the revoke: {'in %.0f s' % ended if ended is not None else 'no'}")
         time.sleep(2)
         wake()
         sh("input keyevent KEYCODE_HOME")
@@ -1998,11 +2003,15 @@ def notifications_denied(apk: str, **_) -> None:
         if consent.get("reminders"):
             check(chip.startswith("Check me"), f"with notifications off and reminders agreed to, the home chip says {chip!r}, not \"Check me\"")
 
+        broadcasts_idle()
         standard_call()
         dismiss_safe_word()
+        saved_in = wait_for(lambda: saved_call_end().endswith(("ago", "paused")), 30)
+        check(saved_in is not None, f"with notifications off, Guardian never saved the unknown call's end: {saved_call_end()}; {diagnosis()}")
         card = pause_card_after_open()
         seen.append(f"pause card after an unknown call: {'shown' if card else 'not shown'}")
-        check(card, f"with notifications off, opening Chase after an unknown call didn't bring up the pause card ({'; '.join(open_notes)})")
+        check(card, f"with notifications off, opening Chase after an unknown call didn't bring up the pause card "
+                    f"({'; '.join(open_notes)}; {'; '.join(seen)}; Guardian's log: {guardian_log()})")
     finally:
         sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
         measurements["GM-SVC-011 notifications off"] = "; ".join(seen)
