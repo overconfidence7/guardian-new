@@ -46,8 +46,9 @@ object EmulatorConsole {
     /**
      * Sends [command]. Connecting can time out now and then while the emulator is busy
      * (gm_call_014 on API 33, 2026-12-14: "failed to connect to /10.0.2.2 (port 5554) after
-     * 3000ms"). Nothing was sent then, so connecting is tried again; a command that reached
-     * the console is never repeated.
+     * 3000ms"), and a console that took the connection can be slow to greet. Nothing was sent
+     * then, so connecting is tried again; a command that reached the console is never repeated
+     * (its reply timing out throws [java.net.SocketTimeoutException]: the caller decides).
      */
     @Synchronized
     fun send(command: String): String {
@@ -63,16 +64,29 @@ object EmulatorConsole {
                 Thread.sleep(1_000L * tries)
                 continue
             }
-            return talk(socket, command)
+            try {
+                return talk(socket, command)
+            } catch (e: BannerTimeout) {
+                // The console took the connection but never greeted, so the command wasn't sent.
+                if (++tries >= 4) throw e.cause!!
+                android.util.Log.w("EmulatorConsole", "console didn't greet (try $tries): ${e.cause}")
+                Thread.sleep(1_000L * tries)
+            }
         }
     }
+
+    private class BannerTimeout(cause: java.net.SocketTimeoutException) : Exception(cause)
 
     private fun talk(connected: Socket, command: String): String {
         connected.use { socket ->
             socket.soTimeout = 5_000
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val writer = PrintWriter(socket.getOutputStream(), true)
-            readUntilOk(reader) // banner
+            try {
+                readUntilOk(reader) // banner
+            } catch (e: java.net.SocketTimeoutException) {
+                throw BannerTimeout(e)
+            }
             val token = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("consoleToken")
             if (!token.isNullOrBlank()) {
                 writer.print("auth $token\r\n"); writer.flush()
