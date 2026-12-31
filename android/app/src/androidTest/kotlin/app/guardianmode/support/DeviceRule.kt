@@ -484,7 +484,14 @@ class DeviceRule(
             Log.w(TAG, "a call was still up before ringing ${number.takeLast(4)} (registry=${callState()} telecom=${telecomCallState()}); ending it")
             hangUpEverything()
         }
-        EmulatorConsole.incomingCall(number)
+        // The 12-31 API 33 run (gm_call_014) timed out reading the console's reply to
+        // `gsm call` while the phone was already ringing the call. A sent command isn't
+        // repeated, so whether it worked is what the phone shows.
+        try {
+            EmulatorConsole.incomingCall(number)
+        } catch (e: java.net.SocketTimeoutException) {
+            Log.w(TAG, "no console reply to gsm call ${number.takeLast(4)} ($e); checking whether it rang")
+        }
         return waitForCallState(1)
     }
 
