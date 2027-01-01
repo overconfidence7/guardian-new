@@ -42,8 +42,18 @@ class HelpDeviceTest {
         assertWithMessage("Help opens on \"Ask Sarah for help\"").that(rule.waitText("Ask Sarah for help")).isTrue()
     }
 
-    private fun captureServiceRunning(): Boolean =
-        rule.shell("dumpsys activity services ${rule.pkg}/app.guardianmode.ui.help.ScreenCaptureService").contains("ServiceRecord")
+    /**
+     * Android's record of ScreenCaptureService, or null when it has none. The consent's Cancel
+     * never starts the service (HelpActivity starts it only on RESULT_OK), yet API 33 runs on
+     * 12-12, 12-17 and 12-31 saw a record right after Cancel, with Help still in front and
+     * no preview. The failure message only said "no screen capture running", so the record's
+     * own lines (start reason, foreground, who started it, how long ago) are kept for it.
+     */
+    private fun captureServiceRecord(): String? {
+        val lines = rule.shell("dumpsys activity services ${rule.pkg}/app.guardianmode.ui.help.ScreenCaptureService").lines().map { it.trim() }
+        val start = lines.indexOfFirst { it.contains("ServiceRecord") }
+        return if (start < 0) null else lines.drop(start).filter { it.isNotEmpty() }.take(16).joinToString(" | ").take(1200)
+    }
 
     private fun helpNotifications() = rule.context.getSystemService(NotificationManager::class.java)
         .activeNotifications.filter { it.id == Notifications.ID_HELP_READY }
@@ -65,7 +75,9 @@ class HelpDeviceTest {
     /** Cancelling changed nothing: no capture running, no picture, no preview, nothing recorded or queued. */
     private fun assertNothingHappened(which: String, eventsBefore: Int, outboxBefore: Int) {
         assertWithMessage("$which: no \"Send this to\" preview").that(rule.staysAway(By.textStartsWith("Send this to"), 3_000)).isTrue()
-        assertWithMessage("$which: no screen capture running").that(captureServiceRunning()).isFalse()
+        val record = captureServiceRecord()
+        assertWithMessage("$which: no screen capture running (Android's service list: $record; notifications: ${rule.context.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id }})")
+            .that(record).isNull()
         assertWithMessage("$which: no picture in cache/help").that(helpDir.listFiles().orEmpty().map { it.name }).isEmpty()
         assertWithMessage("$which: no \"Your picture is ready\"").that(helpNotifications()).isEmpty()
         assertWithMessage("$which: nothing recorded").that(rule.events(EventType.HELP_REQUESTED)).isEmpty()
