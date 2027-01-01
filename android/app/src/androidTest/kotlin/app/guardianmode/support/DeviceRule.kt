@@ -1081,7 +1081,15 @@ class DeviceRule(
                 tapOn(shieldChip)
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "shield chip kept going stale; tapping it by lookup at tap time: ${e.message?.take(200)}")
-                device.findObject(androidx.test.uiautomator.UiSelector().descriptionContains("What my family can see.")).click()
+                // UiAutomator can lose home's window altogether for a moment ("Skipping null root
+                // node for window: Guardian Mode"): gm_scam_005 on the API 29 branch run of
+                // 2027-01-01 ended here, on the first try, with the chip seen a moment before.
+                // That's one more try's miss, not the end of the test.
+                try {
+                    device.findObject(androidx.test.uiautomator.UiSelector().descriptionContains("What my family can see.")).click()
+                } catch (missing: androidx.test.uiautomator.UiObjectNotFoundException) {
+                    Log.w(TAG, "shield chip not readable at tap time (try ${attempt + 1}): ${missing.message?.take(200)}")
+                }
             }
             if (waitText("What my family can see", if (attempt < 2) 5_000 else TIMEOUT)) return
             Log.w(TAG, "transparency screen didn't open (try ${attempt + 1}); top=${topPackage()}")
